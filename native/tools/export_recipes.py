@@ -17,9 +17,11 @@ import native_build
 import recipe
 
 GAMES = HERE.parent / "games"
-PLAYABLE = {"AJTP", "AR5E", "AL7E", "APDE", "ABCE", "AHEP", "ASJP"}
+PLAYABLE = {"AJTP", "AR5E", "AL7E", "APDE", "ABCE", "AHEP", "ASJP",
+            # zones (versions d'autres pays) portees par zone_port.py
+            "AL7P", "AL7J", "ASJE", "APDJ", "APDP", "APDK"}
 # A augmenter quand le runtime, le traducteur ou les recettes changent : le launcher retelecharge et regenere.
-TOOLCHAIN = 19
+TOOLCHAIN = 20
 # Boite commune (GCC, Python, Capstone) des jeux qui ont leur propre runtime : a augmenter quand elle change.
 COMMON = 2
 # Hote Luau des mods en script (native/luau-host), publie avec la boite a outils.
@@ -103,6 +105,12 @@ def main():
             continue
         index[code] = {"status": "ok" if code in PLAYABLE else "experimental", "play": playability(code, runs), **game_state(project, version, game)}
         print(code, project.name, (GAMES / (code + ".json.gz")).stat().st_size // 1024, "Ko")
+    # une zone sans rapport de decompilation (projet fait pour le natif) : les chiffres de la version decompilee du jeu
+    for code, entry in index.items():
+        if "code" not in entry:
+            sibling = next((e for c, e in sorted(index.items()) if c[:3] == code[:3] and c != code and "code" in e), None)
+            if sibling:
+                entry.update({k: sibling[k] for k in ("code", "data", "c")})
     # "runtime" (depot et version du runtime d'un jeu, release runtime-v<n>) se garde : il ne vient pas des projets
     old = json.loads((GAMES / "index.json").read_text(encoding="utf8")) if (GAMES / "index.json").exists() else {}
     for code, entry in old.get("games", {}).items():

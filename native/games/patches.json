@@ -155,5 +155,372 @@
   "merge": {
    "0x01ff8000": "0x330"
   }
+ },
+ "AL7P": {
+  "names": {
+   "0x02000146": "Halt",
+   "0x020001b4": "CpuSet",
+   "0x02000222": "WaitByLoop",
+   "0x020002f2": "IntrWait",
+   "0x02000352": "VBlankIntrWait",
+   "0x02000414": "GetCRC16",
+   "0x02000478": "Div",
+   "0x020004e4": "CpuFastSet",
+   "0x0200061c": "Sqrt",
+   "0x020cd218": "OS_SelectThread",
+   "0x020cd460": "OS_InitContext",
+   "0x020cd4cc": "OS_SaveContext",
+   "0x020cd518": "OS_LoadContext",
+   "0x020ce718": "OS_Terminate",
+   "0x020ceba8": "MI_StopDma",
+   "0x020d2a00": "FSi_ReadRomCallback",
+   "0x020d2f54": "TP_Init",
+   "0x020d2fcc": "TP_GetUserInfo",
+   "0x020d3180": "TP_RequestSamplingAsync",
+   "0x020d3264": "TP_RequestAutoSamplingStartAsync",
+   "0x020d3680": "TP_WaitBusy",
+   "0x020d3ae0": "PM_SetBackLightAsync",
+   "0x020d3b5c": "PM_SetBackLight",
+   "0x020d3b84": "PM_ForceToPowerOffAsync",
+   "0x020d3c30": "PM_ForceToPowerOff",
+   "0x020d3c58": "PM_GetBackLight",
+   "0x020d3fe4": "PM_SetLCDPower",
+   "0x020d4004": "PM_GetLCDPower",
+   "0x020d4048": "RTC_Init",
+   "0x020d41d0": "RTC_GetTime",
+   "0x020d4208": "RTC_GetDateTimeAsync",
+   "0x020d4284": "RTC_GetDateTime",
+   "0x020d5e6c": "WM_Init",
+   "0x020d6af0": "WM_GetAllowedChannel",
+   "0x020d6b10": "WM_GetLinkLevel",
+   "0x020d6ba0": "WM_GetDispersionBeaconPeriod",
+   "0x020d6c30": "WM_GetDispersionScanPeriod",
+   "0x020d6d38": "WM_Enable",
+   "0x020d6d98": "WM_PowerOn",
+   "0x020d6dd8": "WM_Initialize",
+   "0x020d6e34": "WM_Reset",
+   "0x020d6e6c": "WM_End",
+   "0x020d6eac": "WM_SetParentParameter",
+   "0x020d7034": "WM_StartParent",
+   "0x020d7044": "WM_EndParent",
+   "0x020d7084": "WM_StartScan",
+   "0x020d7170": "WM_EndScan",
+   "0x020d71b0": "WM_StartConnectEx",
+   "0x020d727c": "WM_Disconnect",
+   "0x020d7564": "WM_StartMP",
+   "0x020d7728": "WM_EndMP",
+   "0x020d7798": "WM_StartDataSharing",
+   "0x020d79ec": "WM_EndDataSharing",
+   "0x020d7a50": "WM_StepDataSharing",
+   "0x020d82b0": "WM_GetSharedDataAddress",
+   "0x020d849c": "WM_MeasureChannel",
+   "0x020d8514": "WM_SetEntry",
+   "0x020ddde0": "exit",
+   "0x020de4fc": "memcpy",
+   "0x020de568": "memset",
+   "0x020e08f8": "sprintf",
+   "0x020e1a64": "_dadd",
+   "0x020e1e94": "_dmul",
+   "0x020e2210": "_dsub",
+   "0x020e26bc": "_ll_mod",
+   "0x020e287c": "_ll_udiv",
+   "0x020e28c4": "_s32_div_f",
+   "0x020e2ad0": "_u32_div_f"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x02115168",
+   "OSi_IrqThreadQueue": "0x027e0e7c"
+  },
+  "hooks": {
+   "0x020ce50c": "nds_hook_spin",
+   "0x020ad0a8": "nds_hook_spin",
+   "0x020aff54": "nds_hook_spin"
+  },
+  "values": {
+   "nds_net_screens": "0x02102620",
+   "nds_net_menu_screen": "0x20"
+  },
+  "functions": {
+   "nds_open_screen": "func_0205e204"
+  },
+  "arm_stack": true,
+  "lift_parts": 4
+ },
+ "AL7J": {
+  "names": {
+   "0x02000094": "Halt",
+   "0x02000110": "VBlankIntrWait",
+   "0x02000190": "IntrWait",
+   "0x020001f0": "CpuFastSet",
+   "0x02000268": "Sqrt",
+   "0x020002d8": "GetCRC16",
+   "0x020003b0": "WaitByLoop",
+   "0x0200047a": "CpuSet",
+   "0x0200055c": "Div",
+   "0x02000bc0": "main",
+   "0x020cd7b4": "OS_SelectThread",
+   "0x020cd9fc": "OS_InitContext",
+   "0x020cda68": "OS_SaveContext",
+   "0x020cdab4": "OS_LoadContext",
+   "0x020cecb4": "OS_Terminate",
+   "0x020cf144": "MI_StopDma",
+   "0x020d2f9c": "FSi_ReadRomCallback",
+   "0x020d34f0": "TP_Init",
+   "0x020d3568": "TP_GetUserInfo",
+   "0x020d371c": "TP_RequestSamplingAsync",
+   "0x020d3800": "TP_RequestAutoSamplingStartAsync",
+   "0x020d3c1c": "TP_WaitBusy",
+   "0x020d407c": "PM_SetBackLightAsync",
+   "0x020d40f8": "PM_SetBackLight",
+   "0x020d4120": "PM_ForceToPowerOffAsync",
+   "0x020d41cc": "PM_ForceToPowerOff",
+   "0x020d41f4": "PM_GetBackLight",
+   "0x020d4580": "PM_SetLCDPower",
+   "0x020d45a0": "PM_GetLCDPower",
+   "0x020d45e4": "RTC_Init",
+   "0x020d476c": "RTC_GetTime",
+   "0x020d47a4": "RTC_GetDateTimeAsync",
+   "0x020d4820": "RTC_GetDateTime",
+   "0x020d6408": "WM_Init",
+   "0x020d708c": "WM_GetAllowedChannel",
+   "0x020d70ac": "WM_GetLinkLevel",
+   "0x020d713c": "WM_GetDispersionBeaconPeriod",
+   "0x020d71cc": "WM_GetDispersionScanPeriod",
+   "0x020d72d4": "WM_Enable",
+   "0x020d7334": "WM_PowerOn",
+   "0x020d7374": "WM_Initialize",
+   "0x020d73d0": "WM_Reset",
+   "0x020d7408": "WM_End",
+   "0x020d7448": "WM_SetParentParameter",
+   "0x020d75d0": "WM_StartParent",
+   "0x020d75e0": "WM_EndParent",
+   "0x020d7620": "WM_StartScan",
+   "0x020d770c": "WM_EndScan",
+   "0x020d774c": "WM_StartConnectEx",
+   "0x020d7818": "WM_Disconnect",
+   "0x020d7b00": "WM_StartMP",
+   "0x020d7cc4": "WM_EndMP",
+   "0x020d7d34": "WM_StartDataSharing",
+   "0x020d7f88": "WM_EndDataSharing",
+   "0x020d7fec": "WM_StepDataSharing",
+   "0x020d884c": "WM_GetSharedDataAddress",
+   "0x020d8a38": "WM_MeasureChannel",
+   "0x020d8ab0": "WM_SetEntry",
+   "0x020de37c": "exit",
+   "0x020dea98": "memcpy",
+   "0x020deb04": "memset",
+   "0x020e0e94": "sprintf",
+   "0x020e2000": "_dadd",
+   "0x020e2430": "_dmul",
+   "0x020e27ac": "_dsub",
+   "0x020e2c58": "_ll_mod",
+   "0x020e2e18": "_ll_udiv",
+   "0x020e2e60": "_s32_div_f",
+   "0x020e306c": "_u32_div_f"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x02115988",
+   "OSi_IrqThreadQueue": "0x027e0e7c"
+  },
+  "hooks": {
+   "0x020ceaa8": "nds_hook_spin",
+   "0x020acfa4": "nds_hook_spin",
+   "0x020afe4c": "nds_hook_spin"
+  },
+  "values": {
+   "nds_net_screens": "0x02102db8",
+   "nds_net_menu_screen": "0x20"
+  },
+  "functions": {
+   "nds_open_screen": "func_0205df08"
+  },
+  "arm_stack": true,
+  "lift_parts": 4
+ },
+ "ASJE": {
+  "names": {
+   "0x020000ec": "CpuSet",
+   "0x02000152": "VBlankIntrWait",
+   "0x020002ac": "Halt",
+   "0x02000376": "CpuFastSet",
+   "0x020003d6": "Div",
+   "0x02000582": "Sqrt",
+   "0x0200065c": "WaitByLoop",
+   "0x020006c4": "IntrWait",
+   "0x0200079e": "GetCRC16",
+   "0x02000b20": "main",
+   "0x020fa104": "OS_SelectThread",
+   "0x020fa604": "OS_InitContext",
+   "0x020fa668": "OS_SaveContext",
+   "0x020fa6b4": "OS_LoadContext",
+   "0x020ffe50": "FSi_ReadRomCallback",
+   "0x02100e38": "TP_WaitBusy",
+   "0x02100e50": "TP_GetCalibratedPoint",
+   "0x02101280": "TP_WaitCalibratedResult",
+   "0x021012d8": "TP_RequestSamplingAsync",
+   "0x021014c0": "TP_GetUserInfo",
+   "0x0210156c": "TP_Init",
+   "0x02102fd4": "RTC_GetDateTime",
+   "0x02103018": "RTC_GetDateTimeAsync",
+   "0x021030a8": "RTC_GetTime",
+   "0x02103168": "RTC_GetDate",
+   "0x02103224": "RTC_Init",
+   "0x0210d4d8": "_dadd",
+   "0x0210da48": "_dmul",
+   "0x0210ddc4": "_dsub",
+   "0x0210f780": "_ull_mod",
+   "0x0210f99c": "_s32_div_f",
+   "0x0210fba8": "_u32_div_f",
+   "0x02110308": "nds_eh_resume"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x02145eb4",
+   "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "hooks": {
+   "0x020fbde0": "nds_hook_game_halt"
+  },
+  "eh_end_catch": "0x02110714",
+  "entries": {
+   "0x020dae64": "0x48"
+  },
+  "merge": {
+   "0x01ff8000": "0x330"
+  },
+  "values": {
+   "nds_old_sdk": "1",
+   "nds_snd_new_ids": "1"
+  },
+  "overlays": "multi",
+  "lift_parts": 8,
+  "armcc_thumb": true
+ },
+ "APDJ": {
+  "names": {
+   "0x02000128": "VBlankIntrWait",
+   "0x02000204": "GetCRC16",
+   "0x02000278": "Sqrt",
+   "0x020003c0": "IntrWait",
+   "0x02000580": "Halt",
+   "0x02000600": "CpuFastSet",
+   "0x02000668": "WaitByLoop",
+   "0x020006be": "CpuSet",
+   "0x02000794": "Div",
+   "0x02099408": "OS_SelectThread",
+   "0x02099954": "OS_InitContext",
+   "0x020999b8": "OS_SaveContext",
+   "0x02099a04": "OS_LoadContext",
+   "0x0209dee4": "FSi_ReadRomCallback",
+   "0x0209ed98": "TP_WaitBusy",
+   "0x0209edb0": "TP_GetCalibratedPoint",
+   "0x0209f150": "TP_WaitCalibratedResult",
+   "0x0209f1a8": "TP_RequestSamplingAsync",
+   "0x0209f34c": "TP_GetUserInfo",
+   "0x0209f3d8": "TP_Init",
+   "0x020a08a4": "RTC_GetTime",
+   "0x020a0964": "RTC_Init",
+   "0x020af534": "_s32_div_f",
+   "0x020af740": "_u32_div_f",
+   "0x020b02f8": "nds_eh_resume"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x020d7944",
+   "OSi_IrqThreadQueue": "0x023c0000"
+  },
+  "hooks": {
+   "0x0209a8dc": "nds_hook_game_halt",
+   "0x020a79b8": "nds_hook_game_halt"
+  },
+  "eh_end_catch": "0x020b0750",
+  "values": {
+   "nds_old_sdk": "1"
+  },
+  "overlays": true
+ },
+ "APDP": {
+  "names": {
+   "0x02000080": "GetCRC16",
+   "0x020001a8": "Div",
+   "0x02000336": "CpuSet",
+   "0x0200039e": "IntrWait",
+   "0x0200050c": "VBlankIntrWait",
+   "0x02000588": "Sqrt",
+   "0x020005f2": "Halt",
+   "0x0200071c": "WaitByLoop",
+   "0x02000784": "CpuFastSet",
+   "0x02000b24": "main",
+   "0x0209c22c": "OS_SelectThread",
+   "0x0209c778": "OS_InitContext",
+   "0x0209c7dc": "OS_SaveContext",
+   "0x0209c828": "OS_LoadContext",
+   "0x020a0f84": "FSi_ReadRomCallback",
+   "0x020a1f70": "TP_WaitBusy",
+   "0x020a1f88": "TP_GetCalibratedPoint",
+   "0x020a2328": "TP_WaitCalibratedResult",
+   "0x020a2380": "TP_RequestSamplingAsync",
+   "0x020a2524": "TP_GetUserInfo",
+   "0x020a25b0": "TP_Init",
+   "0x020a3a7c": "RTC_GetTime",
+   "0x020a3b3c": "RTC_Init",
+   "0x020b2820": "_s32_div_f",
+   "0x020b2a2c": "_u32_div_f",
+   "0x020b35e4": "nds_eh_resume"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x020d84d4",
+   "OSi_IrqThreadQueue": "0x023c0000"
+  },
+  "hooks": {
+   "0x0209d71c": "nds_hook_game_halt",
+   "0x020aaca4": "nds_hook_game_halt"
+  },
+  "eh_end_catch": "0x020b3a3c",
+  "values": {
+   "nds_old_sdk": "1"
+  },
+  "overlays": true
+ },
+ "APDK": {
+  "names": {
+   "0x0200007a": "Sqrt",
+   "0x0200016c": "IntrWait",
+   "0x020002ea": "WaitByLoop",
+   "0x020003cc": "Div",
+   "0x0200043c": "GetCRC16",
+   "0x020004a2": "CpuSet",
+   "0x02000594": "VBlankIntrWait",
+   "0x020005f8": "CpuFastSet",
+   "0x02000798": "Halt",
+   "0x0209d888": "OS_SelectThread",
+   "0x0209dfa8": "OS_InitContext",
+   "0x0209e00c": "OS_SaveContext",
+   "0x0209e058": "OS_LoadContext",
+   "0x020a306c": "FSi_ReadRomCallback",
+   "0x020a4030": "TP_WaitBusy",
+   "0x020a4048": "TP_GetCalibratedPoint",
+   "0x020a43e8": "TP_WaitCalibratedResult",
+   "0x020a4440": "TP_RequestSamplingAsync",
+   "0x020a4628": "TP_GetUserInfo",
+   "0x020a46d4": "TP_Init",
+   "0x020a5bb4": "RTC_GetTime",
+   "0x020a5c74": "RTC_Init",
+   "0x020b01dc": "_s32_div_f",
+   "0x020b03e8": "_u32_div_f",
+   "0x020b0b48": "nds_eh_resume"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x020e27a0",
+   "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "hooks": {
+   "0x0209f3d4": "nds_hook_game_halt",
+   "0x020aa254": "nds_hook_game_halt"
+  },
+  "eh_end_catch": "0x020b0f9c",
+  "overlays": true,
+  "values": {
+   "nds_card_bus": "1",
+   "nds_dma_edge": "1"
+  }
  }
 }

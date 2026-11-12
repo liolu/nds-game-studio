@@ -101,6 +101,28 @@
    },
    "status": "ok"
   },
+  "AL7J": {
+   "c": 55.16,
+   "code": 55.69,
+   "data": 93.1,
+   "play": "playable",
+   "runtime": {
+    "repo": "liolu/lego-star-wars-ii-the-original-trilogy-decomp",
+    "version": 4
+   },
+   "status": "ok"
+  },
+  "AL7P": {
+   "c": 55.16,
+   "code": 55.69,
+   "data": 93.1,
+   "play": "playable",
+   "runtime": {
+    "repo": "liolu/lego-star-wars-ii-the-original-trilogy-decomp",
+    "version": 4
+   },
+   "status": "ok"
+  },
   "AMGP": {
    "c": 21.29,
    "code": 22.01,
@@ -116,6 +138,39 @@
    "runtime": {
     "repo": "liolu/pokemon-dash-decomp",
     "version": 2
+   },
+   "status": "ok"
+  },
+  "APDJ": {
+   "c": 16.02,
+   "code": 18.66,
+   "data": 97.22,
+   "play": "playable",
+   "runtime": {
+    "repo": "liolu/pokemon-dash-decomp",
+    "version": 3
+   },
+   "status": "ok"
+  },
+  "APDK": {
+   "c": 16.02,
+   "code": 18.66,
+   "data": 97.22,
+   "play": "playable",
+   "runtime": {
+    "repo": "liolu/pokemon-dash-decomp",
+    "version": 3
+   },
+   "status": "ok"
+  },
+  "APDP": {
+   "c": 16.02,
+   "code": 18.66,
+   "data": 97.22,
+   "play": "playable",
+   "runtime": {
+    "repo": "liolu/pokemon-dash-decomp",
+    "version": 3
    },
    "status": "ok"
   },
@@ -164,6 +219,17 @@
    "data": 3.53,
    "play": "stuck",
    "status": "experimental"
+  },
+  "ASJE": {
+   "c": 14.59,
+   "code": 14.11,
+   "data": 97.66,
+   "play": "playable",
+   "runtime": {
+    "repo": "liolu/sims-2-the-decomp",
+    "version": 2
+   },
+   "status": "ok"
   },
   "ASJP": {
    "c": 14.59,
@@ -449,5 +515,5 @@
   }
  },
  "luau_host": 1,
- "toolchain": 19
+ "toolchain": 20
 }

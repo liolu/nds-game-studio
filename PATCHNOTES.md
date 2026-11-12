@@ -7,6 +7,13 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Ajouts
 
+- **Versions d'autres pays jouables en natif** : Lego Star Wars II Europe (AL7P) et Japon (AL7J), Les Sims 2
+  USA (ASJE), Pokémon Dash Japon (APDJ), Europe (APDP) et Corée (APDK). Chaque version prend le runtime du dépôt
+  de son jeu (une seule archive pour toutes les versions d'un jeu) ; les versions déjà jouables gardent le leur.
+  Essayées sans fenêtre : Lego jusqu'à la cantina, Les Sims 2 jusqu'à Create-a-Sim, Pokémon Dash jusqu'à
+  l'entraînement. Pas encore essayées à l'écran par un joueur, ni la sauvegarde, ni le son. Pour Pokémon Dash
+  Corée seulement, le runtime sait lire la carte avec le pilote propre au jeu sans le reste du vieux SDK
+  (`nds_card_bus`, `nds_dma_edge`).
 - **Les Sims 2 (ASJP) jouable en natif**, sans émulateur : intro, Create-a-Sim, puis Strangetown. Le jeu prend son
   runtime dans son propre dépôt (liolu/sims-2-the-decomp, runtime-v1). Pour ce jeu seulement, le traducteur sait
   maintenant fusionner un assembleur écrit à la main que la décompilation avait coupé (`merge`), déclarer une

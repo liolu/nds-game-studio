@@ -58,6 +58,7 @@ Chaque jeu a son runtime dans son propre depot (`native/`, etiquette `runtime-v<
 5. Verifier qu'un jeu sans les nouvelles cles garde un `lifted.c` identique (Tom et Jerry), tests sans rom (`native/tests/runtime_check.py`, `arm2c_test.py`), `TOOLCHAIN` + 1.
 6. Runtime du jeu : `runtime_sync.py <depot> <code> --apply [--bump]` dans un worktree du depot du jeu, exclure `native/` de pre-commit, PR, fusion sur accord, etiquette `runtime-v<n>` sur la fusion, attendre la release, puis l'entree `"runtime"` de l'index et le push du studio (l'index attend que la boite `native-toolchain-<TOOLCHAIN>` soit publiee : relancer « Native index » apres « Native toolchain »).
 7. Le launcher ne lit l'index qu'au demarrage : apres une publication, le relancer.
+8. Version d'un autre pays (zone) d'un jeu deja natif : projet par `new_project.py` du studio de decompilation, puis `native/tools/zone_port.py ... --write` (traduit l'entree de `patches.json`), `export_zone.py`, essais sans fenetre ; ce que `zone_port` ne retrouve pas (SDK different, comme Pokemon Dash coreen) se cherche a la main. Le depot du jeu publie toutes ses zones dans la meme archive (`runtime_sync.py <depot> AL7E,AL7P,AL7J`).
 
 ## Notes de version (patch notes)
 

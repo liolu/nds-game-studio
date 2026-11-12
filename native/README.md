@@ -197,3 +197,11 @@ Rien ne change dans le runtime : le jeu charge ses overlays lui-même depuis la 
 ## Jeux au SDK ancien : Pokémon Dash
 
 SDK plus ancien, pilote de carte propre au jeu et vraies exceptions C++. Tout est réservé à ce jeu dans `games/patches.json` : `nds_old_sdk` (fils, numéros des commandes de son, DMA, carte), `overlays`, `eh_end_catch` (pile ARM réelle et registres transmis, `NDS_EH` de `arm2c.py` ; le dérouleur du jeu tourne tel quel). Les autres jeux gardent leur code.
+
+La version coréenne (APDK) a les fils et la file d'interruption du SDK récent (`OSi_IrqThreadQueue` = 2 mots en 0x027E0000) mais le même pilote de carte : `nds_card_bus` (commande 0xB7, DMA mode carte, IRQ 19) et `nds_dma_edge` (une copie DMA ne part qu'au front d'activation du canal), sans `nds_old_sdk`.
+
+## Zones : versions d'autres pays
+
+`tools/zone_port.py <projet connu> <code connu> <projet de la zone> <code de la zone> [--write]` retrouve chaque fonction de la version connue dans la zone (mêmes octets, mots relogés et appels masqués ; ambiguïtés départagées par les voisins) et traduit son entrée de `patches.json` : noms que le runtime connaît, `OSi_ThreadInfo`/`OSi_IrqThreadQueue`, accroches, `eh_end_catch`, `entries`, `merge`, valeurs d'adresses. Ce qui n'est pas retrouvé est affiché (`A VOIR`) et se cherche à la main. Le projet de la zone se crée par `tools/new_project.py` du studio de décompilation. `tools/export_zone.py <projet> <rom>` écrit sa recette sans toucher aux autres.
+
+Un dépôt de jeu publie toutes ses zones dans la même archive : `runtime_sync.py <dépôt> AL7E,AL7P,AL7J --apply --bump`, et sa CI appelle `runtime_package.py` avec la même liste. Faites ainsi : Lego Star Wars II (AL7P, AL7J), Les Sims 2 (ASJE), Pokémon Dash (APDJ, APDP, APDK).
