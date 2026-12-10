@@ -7,6 +7,19 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Ajouts
 
+- **Runtime natif : plus de jeux qui démarrent** (essais sans fenêtre, pas encore à l'écran par un joueur, ni
+  sauvegarde ni son) : Pokémon Diamant USA et HeartGold USA (intro jusqu'aux scènes de la ville), Pokémon Noir et
+  Noir 2 (intro), Advance Wars: Days of Ruin USA (écran-titre puis intro), Dragon Quest Monsters Joker 2
+  Professional (menu-titre), WarioWare D.I.Y. (intro), Tomodachi Collection (premier écran), Cooking Mama (menus au stylet), Castlevania: Dawn of
+  Sorrow, Les Sims 2 : Animaux, Brain Training, Resident Evil DS, Zoo Keeper, Zoo Tycoon DS, Sudokumaniacs,
+  Powerpuff Girls Z (premiers écrans). Nouvel outil `native/tools/sdk_port.py` : trouve les fonctions du SDK que le
+  runtime remplace par comparaison avec les jeux déjà jouables (`--extra` : noms tirés d'une décompilation de la
+  même rom) ; il reconnaît aussi les lectures d'horloge, l'attente des listes 3D, les jeux du TwlSDK et les fonctions
+  chiffrées de DS Protect (sautées). Le traducteur lit maintenant les fonctions DS Protect de symbols.txt, qu'il
+  ignorait. Nouveaux réglages par jeu, désactivés par défaut : `nds_nvram` (mémoire flash du firmware),
+  `nds_twl_shared` (jeux du TwlSDK : zone système à 0x02FFF000, changement de fil en mode IRQ), `nds_gxfifo_irq`
+  (interruption de la FIFO 3D), `stubs` (code que le jeu copie lui-même en mémoire), `mwcc_thumb_switch`
+  (aiguillages Thumb de mwcc). Les jeux déjà jouables ne changent pas.
 - **Versions d'autres pays jouables en natif** : Lego Star Wars II Europe (AL7P) et Japon (AL7J), Les Sims 2
   USA (ASJE), Pokémon Dash Japon (APDJ), Europe (APDP) et Corée (APDK). Chaque version prend le runtime du dépôt
   de son jeu (une seule archive pour toutes les versions d'un jeu) ; les versions déjà jouables gardent le leur.

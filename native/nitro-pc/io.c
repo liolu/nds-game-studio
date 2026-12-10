@@ -76,7 +76,8 @@ int io_irq_ready(void) {
     return (REG32(IO + 0x210) & if_state) != 0;
 }
 
-extern const u32 nds_old_sdk, nds_card_bus, nds_dma_edge;
+extern const u32 nds_old_sdk, nds_card_bus, nds_dma_edge, nds_gxfifo_irq;
+static u32 gx_fifo_cond; /* GXSTAT bits 30-31 ecrits par le jeu (nds_gxfifo_irq) */
 
 /* ------------------------------------------------------------------ DMA */
 static u8 dma_on[4]; /* nds_old_sdk : une copie immediate part quand le canal s'active, pas a chaque ecriture de son controle */
@@ -142,6 +143,11 @@ void io_poll(void) {
     static u64 next_vblank = PERIOD * VISIBLE / LINES;
     u64 now = cycles64();
     OPEN();
+    /* nds_gxfifo_irq : la FIFO 3D d'ici est toujours vide, l'interruption "moins de la moitie" ou "vide" (GXSTAT bits 30-31,
+     * MI_SendGXCommandAsync) est donc toujours levee tant que le jeu la demande, comme un niveau sur la console */
+    if (nds_gxfifo_irq && (gx_fifo_cond == 1 || gx_fifo_cond == 2)) if_state |= 1u << 21;
+    extern const u32 nds_twl_shared; /* TwlSDK : le crt0 efface les drapeaux de l'ARM7, qui les remet ensuite sur la console */
+    if (nds_twl_shared) REG32(0x02FFFF8Cu) = 0xFFFFFFFFu;
     timers_poll(now);
     u32 stat = REG16(IO + 4);
     if (now >= next_vblank) {
@@ -186,7 +192,7 @@ void io_wait_irq(void) {
         u32 *st = (u32 *)__builtin_frame_address(0); /* pile de l'hote */
         int k = 0;
         for (int i = 0; i < 300 && k < 12; i++)
-            if (st[i] >= 0x10000000u && st[i] < 0x11000000u) nds_trace_stack[k++] = st[i];
+            if (st[i] >= 0x10000000u && st[i] < 0x14000000u) nds_trace_stack[k++] = st[i];
         nds_trace_stack[k] = 0;
         nds_trace_addr = 0xBEEF;
     }
@@ -236,6 +242,9 @@ void irq_deliver(void) {
         Fn vec = (Fn)nds_call_target(handler);
         in_irq = 1;
         nds_cpsr |= 0x80;
+        /* TwlSDK : OSi_RescheduleThread reporte le changement de fil si OS_GetProcMode() est IRQ, pas d'apres irqDepth */
+        extern const u32 nds_twl_shared;
+        if (nds_twl_shared) nds_cpsr = (nds_cpsr & ~0x1Fu) | 0x12u;
         REG32(IO + 0x214) = if_state;
         CLOSE();
         net_irq();
@@ -316,7 +325,7 @@ void io_before_read(u32 addr) {
         c |= fifo_count() ? 0 : 0x100;
         REG32(IO + 0x184) = c;
     } else if (r == 0x600) {
-        REG32(IO + 0x600) = gx_status();
+        REG32(IO + 0x600) = gx_status() | (nds_gxfifo_irq ? gx_fifo_cond << 30 : 0);
     }
     nds_in_veh = nds_has_c ? 0 : 1;
 }
@@ -457,6 +466,8 @@ void io_after_write(u32 addr) {
         gx_fifo_word(REG32(addr & ~3u));
     } else if (r >= 0x440 && r < 0x600) {
         gx_write(addr & ~3u, REG32(addr & ~3u));
+    } else if (word == 0x600) {
+        gx_fifo_cond = REG32(IO + 0x600) >> 30;
     }
     /* la reponse de l'ARM7 peut lever l'interruption de reception */
     if (fifo_count() && (REG32(IO + 0x184) & 0x400)) io_raise(1u << 18);
@@ -502,4 +513,8 @@ void io_init(void) {
      * OS_GetLanguage dans les reglages de l'utilisateur (0x027FFC80 + 0x64). Sans l'option, la memoire reste telle quelle. */
     const char *lang;
     if (nds_arg("--ds-lang", &lang) && lang && *lang >= '0' && *lang <= '5') REG8(0x027FFCE4u) = (u8)((REG8(0x027FFCE4u) & ~7) | (*lang - '0'));
+    /* TwlSDK (patches.json, values : nds_twl_shared) : le jeu lit la zone systeme a 0x02FFF000, miroir de 0x027FF000 sur
+     * la console ; la memoire d'ici n'a pas de miroir, la page est recopiee (puis tactile et XY a chaque image, present.c) */
+    extern const u32 nds_twl_shared;
+    if (nds_twl_shared) nds_copy(DS(0x02FFF000u), DS(0x027FF000u), 0x1000);
 }

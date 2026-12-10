@@ -79,8 +79,60 @@ static void card_fifo(u32 data) {
     io_fifo_push(11u | (1u << 5));
 }
 
+/* ------------------------------------------------------------------ memoire flash du firmware (NVRAM, etiquette 4)
+ * Seulement pour un jeu qui le demande (patches.json, values : nds_nvram) : les autres ne recoivent pas de reponse, comme
+ * avant. Lecture : un firmware fabrique, ses reglages de l'utilisateur copies de la zone partagee (0x027FFC80) que le jeu
+ * lit deja ; une page ecrite reste en memoire (le jeu la relit pour verifier), rien sur le disque. */
+extern const u32 nds_nvram;
+static u8 *nvram;
+static void nvram_init(void) {
+    nvram = os_mem_alloc(0, 0x40000);
+    nds_zero(nvram, 0x40000);
+    nvram[0x20] = 0xC0; nvram[0x21] = 0x7F; /* reglages de l'utilisateur a 0x7FC0 * 8 = 0x3FE00 */
+    for (int k = 0; k < 2; k++) {
+        u8 *u = nvram + 0x3FE00 + 0x100 * k;
+        nds_copy(u, DS(0x027FFC80u), 0x70);
+        u[0x70] = (u8)k; /* compteur des deux copies */
+        u32 crc = 0xFFFF;
+        for (int i = 0; i < 0x70; i++) {
+            crc ^= u[i];
+            for (int b = 0; b < 8; b++) crc = crc & 1 ? (crc >> 1) ^ 0xA001 : crc >> 1;
+        }
+        u[0x72] = (u8)crc; u[0x73] = (u8)(crc >> 8);
+    }
+}
+static void nvram_fifo(u32 data) {
+    static u32 w[8], cmd;
+    u32 idx = (data >> 16) & 0xF;
+    if (data & (1u << 25)) { cmd = (data >> 8) & 0x7F; idx = 0; }
+    if (idx < 8) w[idx] = data & 0xFFFF;
+    if (!(data & (1u << 24))) return;
+    if (cmd == 0x23 || cmd == 0x24) { /* lecture : adresse (24 bits), taille, destination */
+        if (!nvram) nvram_init();
+        u32 addr = (w[0] & 0xFF) << 16 | w[1], size = w[2] << 16 | w[3], dst = w[4] << 16 | w[5];
+        if (addr < 0x40000 && size <= 0x40000 - addr) nds_copy(DS(dst), nvram + addr, size);
+    }
+    if (cmd == 0x25) { /* ecriture d'une page : adresse, taille (16 bits), source ; gardee en memoire seulement */
+        if (!nvram) nvram_init();
+        u32 addr = (w[0] & 0xFF) << 16 | w[1], size = w[2], src = w[3] << 16 | w[4];
+        if (addr < 0x40000 && size <= 0x40000 - addr) nds_copy(nvram + addr, DS(src), size);
+    }
+    /* registre d'etat : bit 1 (WEL) mis par 0x20 (autoriser l'ecriture), enleve par 0x21 et par une ecriture de page ;
+     * jamais d'ecriture en cours (bit 0). Adresse du resultat en trois morceaux : bits 31-24, 23-8, 7-0 */
+    static u8 wel;
+    if (cmd == 0x20) wel = 2;
+    if (cmd == 0x21 || cmd == 0x25) wel = 0;
+    if (cmd == 0x22) *(u8 *)DS((w[0] & 0xFF) << 24 | w[1] << 8 | w[2] >> 8) = wel;
+    io_fifo_push(4u | (((cmd | 0x80) << 8) << 6));
+    io_raise(1u << 18);
+}
+
 void arm7_fifo_send(u32 word) {
     u32 tag = word & 31, data = word >> 6;
+    if (tag == 4 && nds_nvram) {
+        nvram_fifo(data);
+        return;
+    }
     if (tag == 7) {
         if (data) snd_list(data);
         return;

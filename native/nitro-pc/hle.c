@@ -24,6 +24,10 @@ static void current_touch(TPData *d) {
 static u32 tp_callback, auto_latest;
 void hle_tp_set_callback(u32 cb) { tp_callback = cb; }
 u32 hle_tp_latest_index(void) { return auto_latest; }
+/* Dernier point de l'echantillonnage automatique (brut, calibre), pour un jeu qui nomme ainsi ses deux fonctions dans patches.json :
+ * le jeu lit sinon le tampon par un pointeur que sa TP_RequestAutoSamplingStartAsync (remplacee ici) n'a pas range. */
+void hle_tp_latest_raw(u32 d) { current_touch((TPData *)DS(d)); }
+void hle_tp_latest_calibrated(u32 d) { current_touch((TPData *)DS(d)); }
 
 void hle_frame(void) {
     if (auto_buf)
@@ -110,6 +114,10 @@ u32 FSi_ReadRomCallback(u32 arc, u32 dst, u32 pos, u32 size) {
     if (nds_cb.rom_read) nds_mods_rom_read(pos, size, DS(dst));
     return 0;
 }
+
+/* "stubs" de patches.json : code que le jeu copie lui-meme en memoire avant de l'appeler (accord avec l'ARM7 au demarrage) ;
+ * ici l'ARM7 est deja pret, rien a attendre */
+u32 nds_stub_return(void) { return 0; }
 
 /* porte ("gates" de patches.json) : la fonction du jeu ne s'execute pas, par exemple une video que le runtime ne sait pas lire */
 int nds_gate_skip(u32 r0) { return 1; }

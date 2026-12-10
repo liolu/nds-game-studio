@@ -143,6 +143,8 @@ void present_frame(void) {
         /* dernier releve du stylet pour le SDK : x 12 bits, y 12 bits, touche */
         REG16(0x027FFFAAu) = (u16)((touch_x & 0xFFF) | ((touch_y & 0xF) << 12));
         REG16(0x027FFFACu) = (u16)(((touch_y >> 4) & 0xFF) | (touch_down ? 0x100 : 0));
+        extern const u32 nds_twl_shared; /* TwlSDK : meme zone a 0x02FFF000 (io_init) */
+        if (nds_twl_shared) nds_copy(DS(0x02FFFFA8u), DS(0x027FFFA8u), 6);
     }
     static int trace_on = -1;
     if (trace_on < 0) trace_on = nds_arg("--trace", 0);

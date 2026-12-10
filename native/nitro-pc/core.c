@@ -392,7 +392,7 @@ static int on_exception(OsFault *e) {
                 u32 *st = (u32 *)os_fault_reg(e, OS_REG_SP);
                 int k = 0;
                 for (int i = 0; i < 200 && k < 12; i++)
-                    if (st[i] >= 0x10000000u && st[i] < 0x11000000u) nds_trace_stack[k++] = st[i];
+                    if (st[i] >= 0x10000000u && st[i] < 0x14000000u) nds_trace_stack[k++] = st[i];
                 nds_trace_stack[k] = 0;
             }
             pending_page = page;
@@ -427,13 +427,13 @@ static int on_exception(OsFault *e) {
             nds_log("  pile du dernier contexte charge %x :", (u32)nds_last_load_sp);
             for (int i = 0; i < 400; i++) {
                 u32 v = ((u32 *)nds_last_load_sp)[i];
-                if (v >= 0x10000000u && v < 0x11000000u) nds_log("    %8x", v);
+                if (v >= 0x10000000u && v < 0x14000000u) nds_log("    %8x", v);
             }
             nds_log("  fin");
         }
         for (int i = 0; i < 40; i++) {
             u32 v = st[i];
-            if (v >= 0x10000000u && v < 0x11000000u) nds_log("    %x", v);
+            if (v >= 0x10000000u && v < 0x14000000u) nds_log("    %x", v);
         }
         nds_mods_crash_note();
         os_exit(4);
@@ -531,7 +531,7 @@ static void prof_thread(void *arg) {
                 u32 *st = (u32 *)sp;
                 int shown = 0;
                 for (u32 i = 0; i < 200 && shown < 24; i++)
-                    if (st[i] >= 0x10000000u && st[i] < 0x11000000u) { nds_log("  pile %8x", st[i]); shown++; }
+                    if (st[i] >= 0x10000000u && st[i] < 0x14000000u) { nds_log("  pile %8x", st[i]); shown++; }
             }
             for (int k = 0; k < 14; k++) {
                 int best = -1;

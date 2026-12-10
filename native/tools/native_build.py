@@ -60,7 +60,7 @@ RUNTIME_FLAGS = ["-m32", "-std=gnu11", "-O2", "-Wall", "-Wno-unused", "-fno-buil
 KR_DECL = re.compile(r"^[A-Za-z_][\w \t*]*\b\w+\s*\(\s*\)\s*;", re.M)
 LIFT_FLAGS = ["-m32", "-std=gnu89", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing", "-fno-builtin",
               "-fno-stack-protector", "-mno-stack-arg-probe", "-msse2", "-g1"]
-SYM = re.compile(r"^(\S+) kind:(\w+)(?:\(([^)]*)\))? addr:0x([0-9a-f]+)")
+SYM = re.compile(r"^(\S+) kind:(\w+)(?:\((.*)\))? addr:0x([0-9a-f]+)")  # (.*) : parentheses dedans (dsprot_range=(...))
 CC = ["gcc", "-m32"]  # tables.c, missing.c
 HOST_PREFIX = "ds_"  # fonctions du jeu hors Windows 32 bits, GAME_FN de nitro.h
 MISSING = re.compile(r"undefined reference to `([^']+)'")  # GNU ld
@@ -198,7 +198,7 @@ def game_patches(code):
 
 
 # Toujours definies : les autres jeux gardent 0, et le runtime sait que la fonction n'existe pas pour eux
-PATCH_VALUES = ["nds_net_screens", "nds_net_menu_screen", "nds_old_sdk", "nds_stack_margin", "nds_stack_reuse", "nds_long_args", "nds_snd_new_ids", "nds_card_bus", "nds_dma_edge"]
+PATCH_VALUES = ["nds_net_screens", "nds_net_menu_screen", "nds_old_sdk", "nds_stack_margin", "nds_stack_reuse", "nds_long_args", "nds_snd_new_ids", "nds_card_bus", "nds_dma_edge", "nds_nvram", "nds_twl_shared", "nds_gxfifo_irq"]
 
 
 def has_asm(text):
@@ -552,6 +552,7 @@ def main():
     lifter.shared_ranges = [(int(lo, 16), int(hi, 16)) for lo, hi in patches.get("shared_regs", [])]
     lifter.arm_stack = bool(patches.get("arm_stack")) and lifter.eh_end_catch is None
     lifter.armcc_thumb = bool(patches.get("armcc_thumb"))
+    lifter.mwcc_thumb_switch = bool(patches.get("mwcc_thumb_switch"))
     plan = overlay_plan(game) if multi else None
     protos = set()
     if multi:
@@ -638,7 +639,10 @@ def main():
     defined.update({s: "T" for s in rt_defs})
     fn_names = {n for n in names.values() if n in defined}
     ov_entries = list(plan[3].items()) if multi else []  # adresse d'overlay -> sa fonction, ou son aiguillage (ovsel_)
-    table = sorted((addr, n) for addr, n in list(names.items()) + ov_entries + [(k, v) for k, v in lifter.new_subs.items()] if n in defined or n in lifter.new_subs.values())
+    # "stubs" : {adresse: fonction du runtime} code que le jeu ecrit lui-meme en memoire puis appelle (microcode du crt0 du
+    # TwlSDK copie en ITCM pour l'accord avec l'ARM7) : rien a traduire, le runtime donne la fonction
+    stubs = [(int(k, 16), v) for k, v in patches.get("stubs", {}).items()]
+    table = sorted((addr, n) for addr, n in list(names.items()) + ov_entries + stubs + [(k, v) for k, v in lifter.new_subs.items()] if n in defined or n in lifter.new_subs.values())
     gen = ["typedef unsigned int u32;"]
     for _, n in table:
         gen.append("extern char %s[];" % n)
