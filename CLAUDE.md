@@ -68,6 +68,15 @@ commit que le changement : ce que le joueur voit (ou ce qui change pour un creat
 en francais simple, sans jargon. Un correctif qui ne change rien de visible s'y note aussi en une ligne. A la
 publication d'une version (`stable`), la section prend son numero et sa date et une nouvelle section vide commence.
 
+**La liste des jeux compatibles se tient a jour a chaque mise a jour** (page « Jeux compatibles » du launcher, nourrie
+par `native/games/index.json`) : un jeu porte, un jeu qui va plus loin ou qui ne marche plus, dans le meme commit :
+1. sa ligne dans `native/GAMES.md` (colonne « Essai » : ce que donne l'essai sans fenetre, par `build_all.py` ou a la
+   main ; « affiche » quand il montre quelque chose) ;
+2. `export_recipes.py <projets> <roms>` pour regenerer `index.json` (le jeu y entre en experimental) ; il ne passe
+   dans `PLAYABLE` (`export_recipes.py`, statut ok, pastille verte) qu'une fois joue jusqu'en jeu par l'utilisateur ;
+3. le nom du jeu dans l'entree de `PATCHNOTES.md`.
+Un jeu qui n'est pas dans `index.json` n'apparait pas dans la liste, meme s'il tourne.
+
 ## Branches et versions
 
 - `experimental` = branche de travail (par defaut). Chaque push publie la pre-release `experimental`.
