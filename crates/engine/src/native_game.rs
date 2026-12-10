@@ -347,6 +347,17 @@ pub fn luau_host_url(platform: &str) -> String {
     format!("{base}/nds-luau-host-{}-{platform}.zip", luau_host_version())
 }
 
+/// Les codes de tous les jeux de l'index : la liste des jeux compatibles.
+pub fn indexed_codes() -> Vec<String> {
+    index().games.keys().cloned().collect()
+}
+
+/// Le runtime propre d'un jeu, (dépôt, dernière version) ; `None` : il prend celui de la boîte à outils commune.
+pub fn runtime_source(code: &str) -> Option<(String, u32)> {
+    let runtime = runtime_of(code)?;
+    Some((runtime.repo, latest_runtime(code).unwrap_or(runtime.version)))
+}
+
 /// Ce jeu a un module natif, mais pas sur ce système.
 pub fn windows_only(code: &str) -> bool {
     !CAN_GENERATE && index().games.contains_key(code)

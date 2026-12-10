@@ -7,6 +7,23 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Ajouts
 
+- **Jukebox** (bouton de la barre de gauche) : les musiques des jeux de votre bibliothèque jouent en fond pendant
+  que vous êtes dans le launcher, et s'arrêtent quand un jeu démarre. Lecture, pause, précédent, suivant, arrêter,
+  ordre aléatoire, volume ; une étoile met un morceau en favori, et « Favoris seulement » ne joue que la playlist
+  des favoris. Chaque jeu a son interrupteur (Oui / Non) pour choisir de quels jeux viennent les musiques, avec
+  « Tous les jeux » et « Aucun jeu » ; recherche par jeu ou par morceau. Un petit lecteur reste sous le bouton
+  Jukebox. Les musiques sont lues dans les roms comme dans la fenêtre Assets (séquences SSEQ avec leurs
+  instruments, flux STRM, ADX...), les bruitages laissés de côté ; une rom n'est lue qu'à l'ouverture du jukebox,
+  et sa liste est gardée (`jukebox/<code>.json`). Choix gardés dans `jukebox.json`. Pas encore de musique pour
+  les jeux du moteur Amaze (Lego Star Wars II, Les Sims 2, Spyro) : leur format de musique n'est pas encore lu.
+- **Liste de tous les jeux DS** (bouton « Jeux compatibles » de la vue des jeux) : les 4937 jeux DS et leurs
+  6683 versions (zones, révisions, démos). Chaque version est une pastille : verte si elle est jouable, orange si
+  elle est expérimentale, grise sinon ; bord doré si elle a des mods ; une version de votre bibliothèque s'ouvre
+  d'un clic. Sous chaque jeu, les versions qui tournent disent avec quel runtime (le sien, avec son dépôt et sa
+  version, ou le runtime commun de la boîte à outils) et quels mods vont avec. Filtres : jouables, jouables +
+  expérimentaux, avec mods, dans ma bibliothèque, tous ; recherche par nom, code du jeu, zone ou numéro de sortie.
+  Les mods viennent du dépôt de base (lu seulement quand la page s'ouvre, et seulement si l'option est active)
+  et des mods installés. Un jeu qui devient jouable apparaît par l'index téléchargé, sans nouveau launcher.
 - **Les Sims 2 (ASJP) jouable en natif**, sans émulateur : intro, Create-a-Sim, puis Strangetown. Le jeu prend son
   runtime dans son propre dépôt (liolu/sims-2-the-decomp, runtime-v1). Pour ce jeu seulement, le traducteur sait
   maintenant fusionner un assembleur écrit à la main que la décompilation avait coupé (`merge`), déclarer une
