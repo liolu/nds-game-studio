@@ -39,6 +39,7 @@ use bevy::window::FileDragAndDrop;
 use crate::activity::{self, What};
 use crate::asset_browser::AssetBrowser;
 use crate::i18n::{self, t, tr, Lang, Language, Tr};
+use crate::jukebox::Jukebox;
 use crate::game_meta::{self, GameMeta, MetaDb};
 use crate::library::{self, Imported, LibraryPrefs, LibraryView, RomInfo, SortCell, SortKey};
 use crate::options::ToggleOptions;
@@ -179,7 +180,41 @@ struct Launcher {
     /// Position de la zone du bas d'un jeu, gardée quand la page se refait pour le même jeu et le même onglet.
     page_scroll: f32,
     page_shown: Option<(String, Tab)>,
+    /// La page « Jeux compatibles » (tous les jeux DS) est montrée, son filtre et combien de jeux elle montre.
+    compat: bool,
+    compat_filter: CompatFilter,
+    compat_shown: usize,
+    /// La page du jukebox est montrée.
+    jukebox_page: bool,
 }
+
+/// Les jeux que montre la page « Jeux compatibles ».
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum CompatFilter {
+    #[default]
+    Playable,
+    Native,
+    WithMods,
+    Mine,
+    All,
+}
+
+impl CompatFilter {
+    const ALL: [CompatFilter; 5] = [CompatFilter::Playable, CompatFilter::Native, CompatFilter::WithMods, CompatFilter::Mine, CompatFilter::All];
+
+    fn label(self) -> &'static str {
+        match self {
+            CompatFilter::Playable => tr("Playable", "Jouables"),
+            CompatFilter::Native => tr("Playable + experimental", "Jouables + experimentaux"),
+            CompatFilter::WithMods => tr("With mods", "Avec mods"),
+            CompatFilter::Mine => tr("In my library", "Dans ma bibliotheque"),
+            CompatFilter::All => tr("All DS games", "Tous les jeux DS"),
+        }
+    }
+}
+
+/// Jeux montrés d'un coup dans la page « Jeux compatibles » : la liste entière ferait des milliers de lignes.
+const COMPAT_PAGE: usize = 150;
 
 /// Bilan d'un ajout de plusieurs roms : chaque message remplace le précédent, une erreur passerait
 /// inaperçue.
@@ -322,7 +357,7 @@ impl Plugin for LauncherPlugin {
             .add_systems(Startup, setup)
             .add_systems(OnEnter(StudioState::Menu), spawn_launcher.before(crate::studio::auto_start))
             .add_systems(Update, (take_drops, poll_picker, poll_copies, poll_disk, back_key, drag_game, type_folder_name, type_mod_link, bind_mod_key, type_search, type_tag, leave_search, expire_confirm, log_clicks, rebuild, show_status).chain().run_if(in_state(StudioState::Menu)))
-            .add_systems(Update, (activity_visibility, activity_now, activity_decomp, activity_history, note_update, poll_mods, poll_game_options, prep_log).run_if(in_state(StudioState::Menu)))
+            .add_systems(Update, (activity_visibility, activity_now, activity_decomp, activity_history, note_update, poll_mods, poll_compat, sync_jukebox, poll_jukebox, poll_game_options, prep_log).run_if(in_state(StudioState::Menu)))
             .add_systems(Update, (wheel, (looks, drop_looks).chain(), view_choice_looks, lang_choice_looks, base_mods_looks, version_text, redo_on_language))
             .init_resource::<UpdateOffer>()
             .add_systems(Update, (poll_covers, poll_meta, cover_choice_looks, prepare_games, update_banner.run_if(in_state(StudioState::Menu))));
@@ -797,6 +832,14 @@ fn back_key(keys: Res<ButtonInput<KeyCode>>, mut lau: ResMut<Launcher>, screens:
         lau.search.clear();
         lau.scroll_reset = true;
         lau.dirty = true;
+    } else if lau.jukebox_page {
+        lau.jukebox_page = false;
+        lau.scroll_reset = true;
+        lau.dirty = true;
+    } else if lau.compat {
+        lau.compat = false;
+        lau.scroll_reset = true;
+        lau.dirty = true;
     } else if !lau.folder.is_empty() {
         let parent = library::parent_of(&lau.folder).to_string();
         enter_folder(&mut lau, parent);
@@ -1232,7 +1275,7 @@ fn toggle_favorite(lau: &mut Launcher, file: &str) {
 // ─────────────────────────────────────────────────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
-fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<GameRegistry>, footer: Option<Res<StudioFooter>>, children: Query<&Children>, grids: Query<&ScrollPosition, With<GridScroll>>, pages: Query<&ScrollPosition, With<PageScroll>>) {
+fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, jukebox: Res<Jukebox>, registry: Res<GameRegistry>, footer: Option<Res<StudioFooter>>, children: Query<&Children>, grids: Query<&ScrollPosition, With<GridScroll>>, pages: Query<&ScrollPosition, With<PageScroll>>) {
     if !lau.dirty {
         return;
     }
@@ -1266,10 +1309,12 @@ fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<Game
     let lau = &*lau;
     let footer = footer.map(|f| f.0.clone()).unwrap_or_default();
     commands.entity(content).with_children(|c| {
-        spawn_sidebar(c, lau, &footer);
+        spawn_sidebar(c, lau, &jukebox, &footer);
         c.spawn(Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), height: percent(100), flex_direction: FlexDirection::Column, position_type: PositionType::Relative, ..default() }).with_children(|main| {
             match lau.open.as_ref().and_then(|file| lau.roms.iter().find(|r| r.info.file == *file)) {
                 Some(rom) => spawn_game(main, lau, rom, &registry),
+                None if lau.jukebox_page => spawn_jukebox(main, lau, &jukebox),
+                None if lau.compat => spawn_compat(main, lau),
                 None if lau.roms.is_empty() && lau.folders.is_empty() => spawn_empty(main, lau),
                 None => spawn_library(main, lau),
             }
@@ -1277,7 +1322,7 @@ fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<Game
     });
 }
 
-fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
+fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, jukebox: &Jukebox, footer: &str) {
     let font = &lau.font;
     c.spawn((Node { width: px(SIDEBAR_W), flex_shrink: 0.0, height: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::axes(px(0), px(18)), row_gap: px(14), ..default() }, BackgroundColor(SIDEBAR)))
         .with_children(|side| {
@@ -1290,7 +1335,7 @@ fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
                     }
                 });
             // Vue des jeux : 4 carrés
-            let selected = lau.open.is_none();
+            let selected = lau.open.is_none() && !lau.jukebox_page && !lau.compat;
             let (normal, hover) = if selected { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
             button(side, Node { width: px(52), height: px(52), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: px(6), border_radius: BorderRadius::all(px(8)), ..default() }, normal, hover)
                 .observe(show_library)
@@ -1303,6 +1348,12 @@ fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
                         });
                     }
                 });
+            // Jukebox, et son petit lecteur quand il joue
+            let (normal, hover) = if lau.jukebox_page && lau.open.is_none() { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+            button(side, Node { padding: UiRect::axes(px(12), px(7)), border_radius: BorderRadius::all(px(8)), ..default() }, normal, hover)
+                .observe(open_jukebox)
+                .with_child(text(font, "Jukebox", 14.0, TEXT));
+            spawn_mini_player(side, font, jukebox);
             // Favoris
             side.spawn((
                 Node { flex_grow: 1.0, flex_basis: px(0), min_height: px(0), width: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(10), padding: UiRect::vertical(px(2)), overflow: Overflow::scroll_y(), ..default() },
@@ -1326,6 +1377,8 @@ fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
 
 fn show_library(_: On<Activate>, mut lau: ResMut<Launcher>) {
     lau.open = None;
+    lau.compat = false;
+    lau.jukebox_page = false;
     lau.tag_input = None;
     lau.dirty = true;
 }
@@ -1358,6 +1411,7 @@ fn spawn_empty(main: &mut ChildSpawnerCommands, lau: &Launcher) {
         empty.spawn(text(font, tr("No games", "Aucun jeu"), 32.0, TEXT));
         empty.spawn(text(font, tr("Drag a DS rom (.nds, .dsi) into this window or choose it to add it to the launcher.", "Glissez une rom DS (.nds, .dsi) dans cette fenetre ou choisissez-la pour l'ajouter au launcher."), 18.0, TEXT));
         add_games_button(empty, font, ITEM_ON, Color::srgb(0.3, 0.44, 0.74), 16.0);
+        compat_button(empty, font, 16.0);
         empty.spawn(text(font, t!("It will be copied to {}", "Elle sera copiee dans {}", library::rom_dir().display()), 14.0, DIM));
     });
 }
@@ -1392,6 +1446,7 @@ fn spawn_library(main: &mut ChildSpawnerCommands, lau: &Launcher) {
                 lau.dirty = true;
             })
             .with_child(text(font, tr("New folder", "Nouveau dossier"), 14.0, TEXT));
+        compat_button(bar, font, 14.0);
         add_games_button(bar, font, ITEM_ON, Color::srgb(0.3, 0.44, 0.74), 14.0);
         for (view, name) in view_names() {
             view_button(bar, font, view, name);
@@ -1671,6 +1726,536 @@ fn spawn_list(area: &mut ChildSpawnerCommands, lau: &Launcher, roms: &[&Rom], fo
                     star(row, lau, &info.file, 22.0);
                 });
         }
+    });
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  La page « Jeux compatibles » : tous les jeux DS, ce qui tourne, avec quel runtime, et les mods
+// ─────────────────────────────────────────────────────────────────────────
+
+const WARN: Color = Color::srgb(0.85, 0.55, 0.2);
+
+fn compat_button(c: &mut ChildSpawnerCommands, font: &Fonts, size: f32) {
+    button(c, button_node(), ITEM, ITEM_HOVER)
+        .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+            lau.compat = true;
+            lau.jukebox_page = false;
+            lau.compat_shown = COMPAT_PAGE;
+            lau.open = None;
+            lau.search_focus = false;
+            lau.scroll_reset = true;
+            lau.dirty = true;
+            crate::compat_list::fetch_base_mods();
+        })
+        .with_child(text(font, tr("Compatible games", "Jeux compatibles"), size, TEXT));
+}
+
+/// La liste des mods de base vient d'arriver : la page se refait.
+fn poll_compat(mut lau: ResMut<Launcher>, mut seen: Local<u64>) {
+    let now = crate::compat_list::base_revision();
+    if now != *seen {
+        *seen = now;
+        if lau.compat && lau.open.is_none() {
+            lau.dirty = true;
+        }
+    }
+}
+
+fn support_label(support: crate::compat_list::Support) -> (&'static str, Color) {
+    use crate::compat_list::Support;
+    match support {
+        Support::Playable => (tr("Playable", "Jouable"), GOOD),
+        Support::Experimental => (tr("Experimental", "Experimental"), WARN),
+        Support::None => (tr("Not yet", "Pas encore"), DIM),
+    }
+}
+
+fn spawn_compat(main: &mut ChildSpawnerCommands, lau: &Launcher) {
+    use crate::compat_list::{self as compat, Support};
+    let font = &lau.font;
+    // Code du jeu -> rom de la bibliothèque
+    let mut owned: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for rom in &lau.roms {
+        owned.entry(rom.info.code.to_uppercase()).or_insert_with(|| rom.info.file.clone());
+    }
+    let mods = compat::mod_map(owned.keys().map(String::as_str));
+    let games = compat::catalog();
+    let best = |g: &compat::Game| {
+        let supports: Vec<Support> = g.versions.iter().map(|v| compat::support(&v.code)).collect();
+        if supports.contains(&Support::Playable) {
+            Support::Playable
+        } else if supports.contains(&Support::Experimental) {
+            Support::Experimental
+        } else {
+            Support::None
+        }
+    };
+    let has_mods = |g: &compat::Game| g.versions.iter().any(|v| !mods.of(&v.code).is_empty());
+    let is_mine = |g: &compat::Game| g.versions.iter().any(|v| owned.contains_key(&v.code.to_uppercase()));
+    let query = lau.search.trim().to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let filter = lau.compat_filter;
+    let shown: Vec<&compat::Game> = games
+        .iter()
+        .filter(|g| words.iter().all(|w| g.search.contains(w)))
+        .filter(|g| match filter {
+            CompatFilter::Playable => best(g) == Support::Playable,
+            CompatFilter::Native => best(g) != Support::None,
+            CompatFilter::WithMods => has_mods(g),
+            CompatFilter::Mine => is_mine(g),
+            CompatFilter::All => true,
+        })
+        .collect();
+    let playable = games.iter().filter(|g| best(g) == Support::Playable).count();
+    let native = games.iter().filter(|g| best(g) != Support::None).count();
+    let modded = games.iter().filter(|g| has_mods(g)).count();
+
+    main.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(16), px(8)), ..default() }).with_children(|bar| {
+        button(bar, button_node(), ITEM, ITEM_HOVER)
+            .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                lau.compat = false;
+                lau.scroll_reset = true;
+                lau.dirty = true;
+            })
+            .with_child(text(font, tr("<- Back", "<- Retour"), 14.0, TEXT));
+        let title = t!(
+            "{} DS games   -   {playable} playable, {native} with a native module, {modded} with mods",
+            "{} jeux DS   -   {playable} jouables, {native} avec un module natif, {modded} avec des mods",
+            games.len()
+        );
+        bar.spawn((text(font, title, 16.0, DIM), Node { flex_grow: 1.0, ..default() }));
+    });
+    // Recherche (la même que celle de la vue des jeux)
+    main.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(8)), ..default() }).with_children(|row| {
+        let (border, shown_text, color) = match (lau.search_focus, lau.search.is_empty()) {
+            (true, _) => (ITEM_ON, format!("{}_", lau.search), TEXT),
+            (false, false) => (BORDER, lau.search.clone(), TEXT),
+            (false, true) => (BORDER, tr("Search: name, game code (AL7E), region, release number... (Ctrl+F)", "Rechercher : nom, code du jeu (AL7E), zone, numero de sortie... (Ctrl+F)").to_string(), DIM),
+        };
+        button(row, Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), justify_content: JustifyContent::FlexStart, padding: UiRect::axes(px(12), px(8)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(6)), ..default() }, PANEL, PANEL)
+            .insert((BorderColor::all(border), SearchBox))
+            .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                lau.search_focus = true;
+                lau.dirty = true;
+            })
+            .with_child(text(font, shown_text, 15.0, color));
+        if !lau.search.is_empty() {
+            button(row, button_node(), ITEM, ITEM_HOVER)
+                .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                    lau.search.clear();
+                    lau.search_focus = false;
+                    lau.scroll_reset = true;
+                    lau.dirty = true;
+                })
+                .with_child(text(font, tr("Clear", "Effacer"), 14.0, TEXT));
+        }
+    });
+    // Filtres
+    main.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(4), row_gap: px(4), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(6)), ..default() }).with_children(|row| {
+        row.spawn((text(font, tr("Show:", "Montrer :"), 13.0, DIM), Node { margin: UiRect::right(px(4)), ..default() }));
+        for choice in CompatFilter::ALL {
+            let (normal, hover) = if filter == choice { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+            button(row, Node { padding: UiRect::axes(px(9), px(5)), ..button_node() }, normal, hover)
+                .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                    lau.compat_filter = choice;
+                    lau.compat_shown = COMPAT_PAGE;
+                    lau.scroll_reset = true;
+                    lau.dirty = true;
+                })
+                .with_child(text(font, choice.label(), 13.0, TEXT));
+        }
+    });
+    // Légende, et ce qu'on sait des mods
+    main.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(14), row_gap: px(4), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(8)), ..default() }).with_children(|row| {
+        for (label, color) in [support_label(Support::Playable), support_label(Support::Experimental), support_label(Support::None)] {
+            row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(5), ..default() }).with_children(|item| {
+                item.spawn((Node { width: px(12), height: px(12), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(color)));
+                item.spawn(text(font, label, 12.0, DIM));
+            });
+        }
+        row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(5), ..default() }).with_children(|item| {
+            item.spawn((Node { width: px(12), height: px(12), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(3)), ..default() }, BorderColor::all(GOLD)));
+            item.spawn(text(font, tr("has mods", "a des mods"), 12.0, DIM));
+        });
+        let note = if !crate::mod_packs::base_enabled() {
+            Some((tr("Base mods are off (Options > Launcher): only installed mods are shown.", "Mods de base coupes (Options > Launcher) : seuls les mods installes sont montres.").to_string(), DIM))
+        } else if compat::base_failed() {
+            Some((tr("The base mods repository could not be read (no network?).", "Le depot des mods de base n'a pas pu etre lu (pas de reseau ?).").to_string(), BAD))
+        } else if !mods.any_game.is_empty() {
+            Some((t!("Work with every game: {}", "Vont avec tous les jeux : {}", mods.any_game.join(", ")), DIM))
+        } else {
+            None
+        };
+        if let Some((note, color)) = note {
+            row.spawn(text(font, note, 12.0, color));
+        }
+    });
+
+    let limit = lau.compat_shown.max(COMPAT_PAGE);
+    main.spawn((
+        Node { flex_grow: 1.0, flex_basis: px(0), min_height: px(0), width: percent(100), overflow: Overflow::scroll_y(), ..default() },
+        ScrollPosition(Vec2::new(0.0, lau.grid_scroll)),
+        Hovered::default(),
+        Scrollable,
+        GridScroll,
+    ))
+    .with_children(|area| {
+        area.spawn(Node { width: percent(100), height: auto(), flex_direction: FlexDirection::Column, row_gap: px(6), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(4), px(84)), ..default() }).with_children(|list| {
+            if shown.is_empty() {
+                list.spawn(text(font, tr("No game matches.", "Aucun jeu ne correspond."), 16.0, DIM));
+                return;
+            }
+            for game in shown.iter().take(limit) {
+                spawn_compat_game(list, font, game, &owned, &mods);
+            }
+            if shown.len() > limit {
+                let left = shown.len() - limit;
+                button(list, Node { align_self: AlignSelf::Center, margin: UiRect::top(px(8)), ..button_node() }, ITEM, ITEM_HOVER)
+                    .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                        lau.compat_shown = lau.compat_shown.max(COMPAT_PAGE) + 300;
+                        lau.dirty = true;
+                    })
+                    .with_child(text(font, t!("Show more ({left} left)", "Afficher plus ({left} restants)"), 14.0, TEXT));
+            }
+        });
+    });
+}
+
+fn spawn_compat_game(list: &mut ChildSpawnerCommands, font: &Fonts, game: &crate::compat_list::Game, owned: &std::collections::HashMap<String, String>, mods: &crate::compat_list::ModMap) {
+    use crate::compat_list::{self as compat, Support};
+    let supports: Vec<Support> = game.versions.iter().map(|v| compat::support(&v.code)).collect();
+    let best = if supports.contains(&Support::Playable) {
+        Support::Playable
+    } else if supports.contains(&Support::Experimental) {
+        Support::Experimental
+    } else {
+        Support::None
+    };
+    let mine = game.versions.iter().any(|v| owned.contains_key(&v.code.to_uppercase()));
+    list.spawn((Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, row_gap: px(6), padding: UiRect::axes(px(12), px(9)), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(PANEL))).with_children(|card| {
+        card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|top| {
+            top.spawn((text(font, game.title.clone(), 15.0, TEXT), Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), ..default() }));
+            if mine {
+                top.spawn(text(font, tr("In your library", "Dans ta bibliotheque"), 12.0, INFO));
+            }
+            let (label, color) = support_label(best);
+            top.spawn(text(font, label, 13.0, color));
+        });
+        // Une pastille par version : couleur = ce qui tourne, bord doré = des mods ; une version de la bibliothèque s'ouvre d'un clic
+        card.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(5), row_gap: px(5), ..default() }).with_children(|chips| {
+            for (version, support) in game.versions.iter().zip(&supports) {
+                let fill = match support {
+                    Support::Playable => PLAY,
+                    Support::Experimental => WARN,
+                    Support::None => ITEM,
+                };
+                let border = if mods.of(&version.code).is_empty() { Color::NONE } else { GOLD };
+                let node = Node { padding: UiRect::axes(px(7), px(3)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(4)), ..default() };
+                let label = version_label(version);
+                match owned.get(&version.code.to_uppercase()) {
+                    Some(file) => {
+                        button(chips, node, fill, ITEM_HOVER).insert(BorderColor::all(border)).observe(open_game(file.clone())).with_child(text(font, format!("{label}  >"), 12.0, TEXT));
+                    }
+                    None => {
+                        chips.spawn((node, BackgroundColor(fill), BorderColor::all(border))).with_child(text(font, label, 12.0, if *support == Support::None { DIM } else { TEXT }));
+                    }
+                }
+            }
+        });
+        // Les versions qui tournent ou qui ont des mods : par quel runtime, et lesquels. Une ligne par code (les révisions le partagent)
+        let mut done: Vec<&str> = Vec::new();
+        for (version, support) in game.versions.iter().zip(&supports) {
+            let names = mods.of(&version.code);
+            if (*support == Support::None && names.is_empty()) || done.contains(&version.code.as_str()) {
+                continue;
+            }
+            done.push(&version.code);
+            let mut parts = vec![format!("{} ({})", version.code, regions_of(version))];
+            if *support != Support::None {
+                parts.push(support_label(*support).0.to_string());
+                parts.push(match compat::runtime(&version.code) {
+                    Some((repo, v)) => t!("own runtime: {repo} v{v}", "son runtime : {repo} v{v}"),
+                    None => tr("common runtime (toolbox)", "runtime commun (boite a outils)").to_string(),
+                });
+            }
+            if !names.is_empty() {
+                parts.push(t!("mods: {}", "mods : {}", names.join(", ")));
+            }
+            let color = if names.is_empty() { DIM } else { GOLD };
+            card.spawn(text(font, parts.join("   -   "), 12.0, color));
+        }
+    });
+}
+
+fn regions_of(version: &crate::compat_list::Version) -> String {
+    if version.regions.is_empty() {
+        return "?".to_string();
+    }
+    version.regions.iter().map(|r| crate::compat_list::region_name(r)).collect::<Vec<_>>().join("/")
+}
+
+/// « USA  AL7E », « Europe  0562  Rev 1  demo » : la zone, puis le code (sinon le numéro de sortie), puis ce qui distingue la version.
+fn version_label(version: &crate::compat_list::Version) -> String {
+    let mut label = regions_of(version);
+    let id = if version.code.is_empty() { &version.number } else { &version.code };
+    if !id.is_empty() {
+        label.push_str("  ");
+        label.push_str(id);
+    }
+    if !version.revision.is_empty() {
+        label.push_str("  ");
+        label.push_str(&version.revision);
+    }
+    if version.kind == "demo" {
+        label.push_str(tr("  demo", "  demo"));
+    }
+    for flag in &version.flags {
+        let shown = match flag.as_str() {
+            "DSi" | "Kiosk" | "Wi-Fi Kiosk" | "Beta" | "Proto" => flag.as_str(),
+            // Seule copie connue de cette sortie, abîmée
+            "Mauvais dump" => "[b]",
+            _ => continue,
+        };
+        label.push_str("  ");
+        label.push_str(shown);
+    }
+    label
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  Le jukebox : les musiques des jeux de la bibliothèque, en fond dans le launcher
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Morceaux montrés au plus dans la page : une grosse bibliothèque en a des milliers.
+const JUKEBOX_ROWS: usize = 600;
+
+fn open_jukebox(_: On<Activate>, mut lau: ResMut<Launcher>, mut jukebox: ResMut<Jukebox>) {
+    jukebox.wanted = true;
+    lau.jukebox_page = true;
+    lau.compat = false;
+    lau.open = None;
+    lau.search_focus = false;
+    lau.scroll_reset = true;
+    lau.dirty = true;
+}
+
+/// La bibliothèque du launcher passe au jukebox.
+fn sync_jukebox(lau: Res<Launcher>, mut jukebox: ResMut<Jukebox>) {
+    if !lau.is_changed() {
+        return;
+    }
+    let library = lau.roms.iter().map(|r| crate::jukebox::LibraryGame { code: r.info.code.clone(), title: r.info.title.clone(), rom: r.info.path.clone() }).collect();
+    jukebox.set_library(library);
+}
+
+/// Le jukebox a changé : sa page se refait ; ailleurs, seulement quand le morceau ou la lecture changent (lecteur de la barre).
+fn poll_jukebox(mut lau: ResMut<Launcher>, jukebox: Res<Jukebox>, mut seen: Local<u64>, mut shown: Local<(Option<crate::jukebox::TrackRef>, bool, bool, bool)>) {
+    if jukebox.revision == *seen {
+        return;
+    }
+    *seen = jukebox.revision;
+    let now = (jukebox.current.clone(), jukebox.on, jukebox.paused, jukebox.loading.is_some());
+    if lau.jukebox_page && lau.open.is_none() {
+        lau.dirty = true;
+    } else if now != *shown {
+        lau.dirty = true;
+    }
+    *shown = now;
+}
+
+fn jukebox_button(c: &mut ChildSpawnerCommands, font: &Fonts, label: &str, size: f32, on: bool, action: impl FnMut(On<Activate>, ResMut<Jukebox>) + Send + Sync + 'static) {
+    let (normal, hover) = if on { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+    button(c, Node { padding: UiRect::axes(px(9), px(5)), ..button_node() }, normal, hover).observe(action).with_child(text(font, label.to_string(), size, TEXT));
+}
+
+/// Le petit lecteur sous le bouton Jukebox de la barre de gauche.
+fn spawn_mini_player(side: &mut ChildSpawnerCommands, font: &Fonts, jukebox: &Jukebox) {
+    if !jukebox.on {
+        return;
+    }
+    let name = match (&jukebox.current, &jukebox.loading) {
+        (_, Some(_)) => tr("Loading...", "Chargement...").to_string(),
+        (Some(track), None) => jukebox.track_name(track),
+        (None, None) => tr("Reading the music...", "Lecture des musiques...").to_string(),
+    };
+    side.spawn(Node { width: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4), padding: UiRect::horizontal(px(8)), ..default() }).with_children(|player| {
+        player.spawn((text(font, shorten(&name, 22), 11.0, DIM), Node { max_width: px(SIDEBAR_W - 16.0), ..default() }));
+        player.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(4), ..default() }).with_children(|row| {
+            let small = |row: &mut ChildSpawnerCommands, label: &str, action: fn(&mut Jukebox)| {
+                button(row, Node { padding: UiRect::axes(px(7), px(3)), ..button_node() }, ITEM, ITEM_HOVER)
+                    .observe(move |_: On<Activate>, mut jukebox: ResMut<Jukebox>| action(&mut jukebox))
+                    .with_child(text(font, label.to_string(), 11.0, TEXT));
+            };
+            small(row, "<<", Jukebox::previous);
+            small(row, if jukebox.paused { ">" } else { "||" }, Jukebox::toggle);
+            small(row, ">>", Jukebox::next);
+        });
+    });
+}
+
+fn spawn_jukebox(main: &mut ChildSpawnerCommands, lau: &Launcher, jukebox: &Jukebox) {
+    let font = &lau.font;
+    // En-tête
+    main.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(16), px(8)), ..default() }).with_children(|bar| {
+        button(bar, button_node(), ITEM, ITEM_HOVER)
+            .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                lau.jukebox_page = false;
+                lau.scroll_reset = true;
+                lau.dirty = true;
+            })
+            .with_child(text(font, tr("<- Back", "<- Retour"), 14.0, TEXT));
+        bar.spawn((text(font, "Jukebox", 20.0, TEXT), Node { margin: UiRect::horizontal(px(6)), ..default() }));
+        let status = match (jukebox.scanning_title(), jukebox.waiting_games()) {
+            (Some(title), waiting) => t!("Reading the music of {title}... ({waiting} games left)", "Lecture des musiques de {title}... ({waiting} jeux restants)"),
+            (None, _) => {
+                let total: usize = jukebox.tracks.values().map(Vec::len).sum();
+                t!("{total} tracks in {} games, {} favorites", "{total} morceaux dans {} jeux, {} favoris", jukebox.tracks.len(), jukebox.prefs.favorites.len())
+            }
+        };
+        bar.spawn((text(font, status, 14.0, DIM), Node { flex_grow: 1.0, ..default() }));
+    });
+    if lau.roms.is_empty() {
+        main.spawn((text(font, tr("Add games to the launcher: their music plays here.", "Ajoutez des jeux au launcher : leurs musiques se jouent ici."), 16.0, DIM), Node { margin: UiRect::all(px(MAIN_PAD)), ..default() }));
+        return;
+    }
+    // Lecteur
+    main.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(8), margin: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(8)), padding: UiRect::all(px(12)), border_radius: BorderRadius::all(px(8)), ..default() }, BackgroundColor(PANEL))).with_children(|panel| {
+        let (title, detail) = match (&jukebox.current, jukebox.on) {
+            (Some(track), true) => {
+                let state = if jukebox.loading.is_some() { tr("loading...", "chargement...") } else if jukebox.paused { tr("paused", "en pause") } else { tr("playing", "en lecture") };
+                (jukebox.track_name(track), format!("{}   -   {state}", jukebox.title_of(&track.0)))
+            }
+            _ => (tr("Nothing playing", "Rien en lecture").to_string(), tr("Press Play: the music of the chosen games plays while you use the launcher, and stops when a game starts.", "Appuyez sur Lecture : les musiques des jeux choisis jouent pendant que vous etes dans le launcher, et s'arretent quand un jeu demarre.").to_string()),
+        };
+        panel.spawn(text(font, title, 18.0, TEXT));
+        panel.spawn(text(font, detail, 13.0, DIM));
+        panel.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(6), row_gap: px(6), ..default() }).with_children(|row| {
+            jukebox_button(row, font, tr("<< Previous", "<< Precedent"), 14.0, false, |_, mut j| j.previous());
+            let play_label = if jukebox.on && !jukebox.paused { tr("Pause", "Pause") } else { tr("Play", "Lecture") };
+            button(row, Node { padding: UiRect::axes(px(16), px(5)), ..button_node() }, PLAY, PLAY_HOVER)
+                .observe(|_: On<Activate>, mut j: ResMut<Jukebox>| j.toggle())
+                .with_child(text(font, play_label, 14.0, TEXT));
+            jukebox_button(row, font, tr("Next >>", "Suivant >>"), 14.0, false, |_, mut j| j.next());
+            if jukebox.on {
+                jukebox_button(row, font, tr("Stop", "Arreter"), 14.0, false, |_, mut j| j.stop());
+            }
+            row.spawn(Node { width: px(16), ..default() });
+            let shuffle = jukebox.prefs.shuffle;
+            jukebox_button(row, font, tr("Shuffle", "Aleatoire"), 14.0, shuffle, move |_, mut j| j.set_shuffle(!shuffle));
+            let favorites = jukebox.prefs.favorites_only;
+            jukebox_button(row, font, tr("Favorites only", "Favoris seulement"), 14.0, favorites, move |_, mut j| j.set_favorites_only(!favorites));
+            row.spawn(Node { width: px(16), ..default() });
+            row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|group| {
+                group.spawn(text(font, tr("Volume", "Volume"), 13.0, DIM));
+                let volume = jukebox.prefs.volume;
+                jukebox_button(group, font, "-", 14.0, false, move |_, mut j| j.set_volume(volume - 0.1));
+                group.spawn((text(font, format!("{:.0} %", volume * 100.0), 14.0, TEXT), Node { min_width: px(44), justify_content: JustifyContent::Center, ..default() }));
+                jukebox_button(group, font, "+", 14.0, false, move |_, mut j| j.set_volume(volume + 0.1));
+            });
+        });
+        if jukebox.prefs.favorites_only && jukebox.prefs.favorites.is_empty() {
+            panel.spawn(text(font, tr("No favorites yet: click the star of a track.", "Pas encore de favoris : cliquez l'etoile d'un morceau."), 13.0, GOLD));
+        }
+        if let Some(error) = &jukebox.last_error {
+            panel.spawn(text(font, t!("Skipped: {error}", "Saute : {error}"), 12.0, BAD));
+        }
+    });
+    // Recherche, et tous les jeux d'un coup
+    main.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(8)), ..default() }).with_children(|row| {
+        let (border, shown_text, color) = match (lau.search_focus, lau.search.is_empty()) {
+            (true, _) => (ITEM_ON, format!("{}_", lau.search), TEXT),
+            (false, false) => (BORDER, lau.search.clone(), TEXT),
+            (false, true) => (BORDER, tr("Search a game or a track (Ctrl+F)", "Rechercher un jeu ou un morceau (Ctrl+F)").to_string(), DIM),
+        };
+        button(row, Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), justify_content: JustifyContent::FlexStart, padding: UiRect::axes(px(12), px(8)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(6)), ..default() }, PANEL, PANEL)
+            .insert((BorderColor::all(border), SearchBox))
+            .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                lau.search_focus = true;
+                lau.dirty = true;
+            })
+            .with_child(text(font, shown_text, 15.0, color));
+        if !lau.search.is_empty() {
+            button(row, button_node(), ITEM, ITEM_HOVER)
+                .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                    lau.search.clear();
+                    lau.search_focus = false;
+                    lau.dirty = true;
+                })
+                .with_child(text(font, tr("Clear", "Effacer"), 14.0, TEXT));
+        }
+        jukebox_button(row, font, tr("All games", "Tous les jeux"), 14.0, false, |_, mut j| j.set_all_games(true));
+        jukebox_button(row, font, tr("No game", "Aucun jeu"), 14.0, false, |_, mut j| j.set_all_games(false));
+    });
+    // Les jeux : un interrupteur chacun, et leurs morceaux quand ils sont choisis
+    let query = lau.search.trim().to_lowercase();
+    main.spawn((
+        Node { flex_grow: 1.0, flex_basis: px(0), min_height: px(0), width: percent(100), overflow: Overflow::scroll_y(), ..default() },
+        ScrollPosition(Vec2::new(0.0, lau.grid_scroll)),
+        Hovered::default(),
+        Scrollable,
+        GridScroll,
+    ))
+    .with_children(|area| {
+        area.spawn(Node { width: percent(100), height: auto(), flex_direction: FlexDirection::Column, row_gap: px(6), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(4), px(84)), ..default() }).with_children(|list| {
+            let mut rows = 0;
+            let mut seen_codes = std::collections::HashSet::new();
+            for game in &jukebox.library {
+                // Deux roms du même jeu : une seule liste
+                if !seen_codes.insert(game.code.clone()) {
+                    continue;
+                }
+                let tracks = jukebox.tracks.get(&game.code);
+                let title_matches = query.is_empty() || game.title.to_lowercase().contains(&query) || game.code.to_lowercase().contains(&query);
+                let matching: Vec<&crate::jukebox::Track> = tracks.into_iter().flatten().filter(|t| title_matches || t.name.to_lowercase().contains(&query)).collect();
+                if !title_matches && matching.is_empty() {
+                    continue;
+                }
+                let on = jukebox.game_on(&game.code);
+                list.spawn((Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, row_gap: px(2), padding: UiRect::axes(px(10), px(8)), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(PANEL))).with_children(|card| {
+                    card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(10), ..default() }).with_children(|top| {
+                        let code = game.code.clone();
+                        let (normal, hover, label) = if on { (PLAY, PLAY_HOVER, tr("On", "Oui")) } else { (ITEM, ITEM_HOVER, tr("Off", "Non")) };
+                        button(top, Node { width: px(52), justify_content: JustifyContent::Center, padding: UiRect::axes(px(6), px(4)), ..button_node() }, normal, hover)
+                            .observe(move |_: On<Activate>, mut j: ResMut<Jukebox>| j.set_game_on(&code, !on))
+                            .with_child(text(font, label, 13.0, TEXT));
+                        top.spawn((text(font, game.title.clone(), 15.0, if on { TEXT } else { DIM }), Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), ..default() }));
+                        let count = match tracks {
+                            Some(list) if list.is_empty() => tr("no music found", "aucune musique trouvee").to_string(),
+                            Some(list) => t!("{} tracks", "{} morceaux", list.len()),
+                            None if on => tr("reading...", "lecture...").to_string(),
+                            None => tr("not read yet", "pas encore lu").to_string(),
+                        };
+                        top.spawn(text(font, count, 13.0, DIM));
+                    });
+                    if !on && query.is_empty() {
+                        return;
+                    }
+                    for track in &matching {
+                        if rows >= JUKEBOX_ROWS {
+                            break;
+                        }
+                        rows += 1;
+                        let reference = (game.code.clone(), track.id.clone());
+                        let playing = jukebox.on && jukebox.current.as_ref() == Some(&reference);
+                        let favorite = jukebox.is_favorite(&game.code, &track.id);
+                        card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), ..default() }).with_children(|row| {
+                            let (code, id) = reference.clone();
+                            button(row, Node { padding: UiRect::all(px(3)), ..button_node() }, Color::NONE, ITEM_HOVER)
+                                .observe(move |_: On<Activate>, mut j: ResMut<Jukebox>| j.toggle_favorite(&code, &id))
+                                .with_child((ImageNode::new(lau.star.clone()).with_color(if favorite { GOLD } else { Color::srgb(0.38, 0.4, 0.46) }), Node { width: px(16), height: px(16), ..default() }));
+                            let (normal, hover) = if playing { (ITEM_ON, ITEM_ON) } else { (Color::NONE, ITEM_HOVER) };
+                            let target = reference.clone();
+                            button(row, Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), justify_content: JustifyContent::FlexStart, padding: UiRect::axes(px(8), px(4)), ..button_node() }, normal, hover)
+                                .observe(move |_: On<Activate>, mut j: ResMut<Jukebox>| j.play(target.clone()))
+                                .with_child(text(font, if playing { format!("> {}", track.name) } else { track.name.clone() }, 13.0, if playing { TEXT } else { DIM }));
+                        });
+                    }
+                });
+            }
+            if rows >= JUKEBOX_ROWS {
+                list.spawn(text(font, t!("Only the first {JUKEBOX_ROWS} tracks are shown: search to find the others.", "Seuls les {JUKEBOX_ROWS} premiers morceaux sont montres : cherchez pour trouver les autres."), 13.0, DIM));
+            }
+        });
     });
 }
 
