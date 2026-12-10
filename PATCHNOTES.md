@@ -20,6 +20,10 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   `nds_twl_shared` (jeux du TwlSDK : zone système à 0x02FFF000, changement de fil en mode IRQ), `nds_gxfifo_irq`
   (interruption de la FIFO 3D), `stubs` (code que le jeu copie lui-même en mémoire), `mwcc_thumb_switch`
   (aiguillages Thumb de mwcc). Les jeux déjà jouables ne changent pas.
+- **Jeux compatibles : 43 jeux de plus dans la liste** (111 au lieu de 68), en expérimental : ceux portés ci-dessus
+  et ceux qui se construisent mais ne vont pas encore loin. Les 50 qui y étaient déjà ont leur recette refaite avec
+  leurs réglages. `build_all.py` et `export_recipes.py` lisent les jeux rangés par lettre (All-nds-decomp-games) et
+  prennent `--only` sans toucher aux autres ; un jeu qui ne se construit pas n'entre plus dans la liste.
 - **Versions d'autres pays jouables en natif** : Lego Star Wars II Europe (AL7P) et Japon (AL7J), Les Sims 2
   USA (ASJE), Pokémon Dash Japon (APDJ), Europe (APDP) et Corée (APDK). Chaque version prend le runtime du dépôt
   de son jeu (une seule archive pour toutes les versions d'un jeu) ; les versions déjà jouables gardent le leur.

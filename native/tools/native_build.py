@@ -60,6 +60,38 @@ RUNTIME_FLAGS = ["-m32", "-std=gnu11", "-O2", "-Wall", "-Wno-unused", "-fno-buil
 KR_DECL = re.compile(r"^[A-Za-z_][\w \t*]*\b\w+\s*\(\s*\)\s*;", re.M)
 LIFT_FLAGS = ["-m32", "-std=gnu89", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing", "-fno-builtin",
               "-fno-stack-protector", "-mno-stack-arg-probe", "-msse2", "-g1"]
+def project_dirs(root):
+    """Les projets de jeux d'un dossier : a plat (<racine>/<jeu>) ou ranges par lettre comme dans
+    All-nds-decomp-games (<racine>/<L>/<jeu>)."""
+    for d in sorted(Path(root).iterdir()):
+        if not d.is_dir():
+            continue
+        if (d / "config").is_dir():
+            yield d
+        elif len(d.name) == 1:
+            yield from (p for p in sorted(d.iterdir()) if (p / "config").is_dir())
+
+
+def project_code(project):
+    """(version, code du jeu) d'un projet, ou None."""
+    cfg = next(iter(sorted(Path(project).glob("config/*/arm9/config.yaml"))), None)
+    if cfg is None:
+        return None
+    header = Path(project) / "extract" / cfg.parts[-3] / "header.yaml"
+    if not header.exists():
+        return None
+    return cfg.parts[-3], re.search(r"gamecode: (\w+)", header.read_text(errors="replace")).group(1)
+
+
+def project_rom(project, roms=None):
+    """La rom d'un projet : a sa racine, dans extract/ (All-nds-decomp-games), sinon dans le dossier des roms."""
+    rom = next(iter(sorted(Path(project).glob("*.nds"))), None) or next(iter(sorted(Path(project).glob("extract/*.nds"))), None)
+    if rom is None and roms is not None:
+        code = project_code(project)
+        rom = roms.get(code[1]) if code else None
+    return rom
+
+
 SYM = re.compile(r"^(\S+) kind:(\w+)(?:\((.*)\))? addr:0x([0-9a-f]+)")  # (.*) : parentheses dedans (dsprot_range=(...))
 CC = ["gcc", "-m32"]  # tables.c, missing.c
 HOST_PREFIX = "ds_"  # fonctions du jeu hors Windows 32 bits, GAME_FN de nitro.h

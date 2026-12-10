@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Ecrit native/games/<code>.json.gz et index.json depuis les projets de jeux.
 
-  python export_recipes.py <dossier des projets> <dossier des roms>
+  python export_recipes.py <dossier des projets> <dossier des roms> [--only CODE,CODE...]
+
+Avec --only, seuls ces jeux sont refaits ; les autres entrees de index.json restent telles quelles.
 
 Les jeux essayes jusqu'en jeu sont dans PLAYABLE ; les autres restent proposes comme experimentaux.
 """
@@ -66,31 +68,34 @@ def playability(code, runs):
 
 def main():
     projects, rom_dir = Path(sys.argv[1]), Path(sys.argv[2])
+    only = set(sys.argv[sys.argv.index("--only") + 1].split(",")) if "--only" in sys.argv else set()
     GAMES.mkdir(exist_ok=True)
     roms = {}
     for rom in sorted(rom_dir.glob("*.nds")):
         with open(rom, "rb") as f:
             roms.setdefault(f.read(16)[12:16].decode("ascii", "replace"), rom)
     runs = {}
+    broken = set()  # construction en echec dans GAMES.md : le launcher ne saurait pas preparer le jeu
     games_md = HERE.parent / "GAMES.md"
     if games_md.exists():
         for line in games_md.read_text(encoding="utf8").splitlines():
             cells = [c.strip() for c in line.split("|")]
             if len(cells) > 5 and len(cells[2]) == 4:
                 runs[cells[2]] = cells[5]
+                if cells[4].startswith("echec"):
+                    broken.add(cells[2])
     index = {}
-    for project in sorted(projects.iterdir()):
-        cfg = next(iter(sorted(project.glob("config/*/arm9/config.yaml"))), None)
-        if cfg is None:
+    for project in native_build.project_dirs(projects):
+        vc = native_build.project_code(project)
+        if vc is None:
             continue
-        version = cfg.parts[-3]
-        header = project / "extract" / version / "header.yaml"
-        if not header.exists():
+        version, code = vc
+        if code in index or (only and code not in only):
             continue
-        code = re.search(r"gamecode: (\w+)", header.read_text(errors="replace")).group(1)
-        if code in index:
+        if code in broken:
+            print(code, project.name, "construction en echec (GAMES.md) : pas de recette")
             continue
-        rom = next(iter(sorted(project.glob("*.nds"))), None) or roms.get(code)
+        rom = native_build.project_rom(project, roms)
         if rom is None:
             print(code, project.name, "pas de rom : pas de recette")
             continue
@@ -116,6 +121,8 @@ def main():
     for code, entry in old.get("games", {}).items():
         if code in index and "runtime" in entry:
             index[code]["runtime"] = entry["runtime"]
+        if only and code not in only and code not in broken:
+            index[code] = entry  # --only : les autres jeux gardent leur entree
     (GAMES / "index.json").write_text(json.dumps({"toolchain": TOOLCHAIN, "common": COMMON, "luau_host": LUAU_HOST, "games": index}, indent=1, sort_keys=True) + "\n", encoding="utf8", newline="\n")
 
 

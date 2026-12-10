@@ -70,9 +70,10 @@ publication d'une version (`stable`), la section prend son numero et sa date et 
 
 **La liste des jeux compatibles se tient a jour a chaque mise a jour** (page « Jeux compatibles » du launcher, nourrie
 par `native/games/index.json`) : un jeu porte, un jeu qui va plus loin ou qui ne marche plus, dans le meme commit :
-1. sa ligne dans `native/GAMES.md` (colonne « Essai » : ce que donne l'essai sans fenetre, par `build_all.py` ou a la
-   main ; « affiche » quand il montre quelque chose) ;
-2. `export_recipes.py <projets> <roms>` pour regenerer `index.json` (le jeu y entre en experimental) ; il ne passe
+1. sa ligne dans `native/GAMES.md` : `build_all.py <projets> <roms> --only CODE,...` (les autres lignes restent ;
+   `<projets>` peut etre `All-nds-decomp-games/games`, la rom est prise dans `extract/`) ;
+2. `export_recipes.py <projets> <roms> --only CODE,...` pour sa recette et son entree d'`index.json` (le jeu y entre
+   en experimental ; une construction en echec dans GAMES.md n'y entre pas) ; il ne passe
    dans `PLAYABLE` (`export_recipes.py`, statut ok, pastille verte) qu'une fois joue jusqu'en jeu par l'utilisateur ;
 3. le nom du jeu dans l'entree de `PATCHNOTES.md`.
 Un jeu qui n'est pas dans `index.json` n'apparait pas dans la liste, meme s'il tourne.
