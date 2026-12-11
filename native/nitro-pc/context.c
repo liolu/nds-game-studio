@@ -292,6 +292,6 @@ void nds_dump_threads(void) {
         u32 *st = (u32 *)slots[i].sp;
         int k = 0;
         for (int j = 0; j < 60 && k < 8; j++)
-            if (st[j] >= 0x10000000u && st[j] < 0x11000000u) { nds_log("    %8x", st[j]); k++; }
+            if (st[j] >= 0x10000000u && st[j] < 0x14000000u) { nds_log("    %8x", st[j]); k++; }
     }
 }

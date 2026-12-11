@@ -35,9 +35,11 @@ def wanted(code, own_repo=True):
     out += [("native/tests/" + n, (NATIVE / "tests" / n).read_bytes()) for n in TESTS]
     out += [("native/nitro-pc/" + f.name, f.read_bytes()) for f in sorted((NATIVE / "nitro-pc").iterdir()) if f.is_file()]
     out += [("native/sdk/" + f.name, f.read_bytes()) for f in sorted((NATIVE / "sdk").iterdir()) if f.is_file()]
-    out.append(("native/games/%s.json.gz" % code, (NATIVE / "games" / (code + ".json.gz")).read_bytes()))
+    # un jeu et ses zones ("AL7E,AL7P,AL7J") : toutes leurs recettes, le runtime publie les porte ensemble
+    codes = code.split(",")
+    out += [("native/games/%s.json.gz" % c, (NATIVE / "games" / (c + ".json.gz")).read_bytes()) for c in codes]
     patches = json.loads((NATIVE / "games" / "patches.json").read_text(encoding="utf8"))
-    out.append(("native/games/patches.json", (json.dumps({code: patches[code]} if code in patches else {}, indent=1, sort_keys=True) + "\n").encode()))
+    out.append(("native/games/patches.json", (json.dumps({c: patches[c] for c in codes if c in patches}, indent=1, sort_keys=True) + "\n").encode()))
     out.append(("native/LICENSE", (NATIVE / "RUNTIME-LICENSE.txt").read_bytes()))
     out.append(("native/README.md", (NATIVE / "RUNTIME-README.md").read_bytes().replace(b"@CODE@", code.encode())))
     if own_repo:

@@ -77,7 +77,16 @@ void nds_fatal(const char *fmt, ...) {
     os_exit(3);
 }
 
-void nds_unhandled(const char *f, u32 pc) { nds_fatal("instruction non traduite %s @%x", f, pc); }
+void nds_unhandled(const char *f, u32 pc) {
+    /* aiguillage d'overlays sans candidat (native_build.OV_PICK) : la memoire a cette adresse dit quel overlay est vraiment
+     * charge (a comparer aux images des overlays), et l'adresse ARM d'ou vient l'appel */
+    if (pc >= 0x02000000u && pc < 0x03000000u && f[0] == 'a' && f[1] == 'u' && f[2] == 'c') {
+        extern u32 nds_pc, nds_lr;
+        const u32 *w = (const u32 *)DS(pc & ~3u);
+        nds_log("overlay introuvable a %x : memoire %08x %08x %08x %08x %08x %08x %08x %08x, arm=%x lr=%x", pc, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], nds_pc, nds_lr);
+    }
+    nds_fatal("instruction non traduite %s @%x", f, pc);
+}
 void nds_missing(const char *name) { nds_fatal("fonction absente : %s", name); }
 
 /* ------------------------------------------------------------------ arguments */
@@ -392,7 +401,7 @@ static int on_exception(OsFault *e) {
                 u32 *st = (u32 *)os_fault_reg(e, OS_REG_SP);
                 int k = 0;
                 for (int i = 0; i < 200 && k < 12; i++)
-                    if (st[i] >= 0x10000000u && st[i] < 0x11000000u) nds_trace_stack[k++] = st[i];
+                    if (st[i] >= 0x10000000u && st[i] < 0x14000000u) nds_trace_stack[k++] = st[i];
                 nds_trace_stack[k] = 0;
             }
             pending_page = page;
@@ -427,13 +436,13 @@ static int on_exception(OsFault *e) {
             nds_log("  pile du dernier contexte charge %x :", (u32)nds_last_load_sp);
             for (int i = 0; i < 400; i++) {
                 u32 v = ((u32 *)nds_last_load_sp)[i];
-                if (v >= 0x10000000u && v < 0x11000000u) nds_log("    %8x", v);
+                if (v >= 0x10000000u && v < 0x14000000u) nds_log("    %8x", v);
             }
             nds_log("  fin");
         }
         for (int i = 0; i < 40; i++) {
             u32 v = st[i];
-            if (v >= 0x10000000u && v < 0x11000000u) nds_log("    %x", v);
+            if (v >= 0x10000000u && v < 0x14000000u) nds_log("    %x", v);
         }
         nds_mods_crash_note();
         os_exit(4);
@@ -531,7 +540,7 @@ static void prof_thread(void *arg) {
                 u32 *st = (u32 *)sp;
                 int shown = 0;
                 for (u32 i = 0; i < 200 && shown < 24; i++)
-                    if (st[i] >= 0x10000000u && st[i] < 0x11000000u) { nds_log("  pile %8x", st[i]); shown++; }
+                    if (st[i] >= 0x10000000u && st[i] < 0x14000000u) { nds_log("  pile %8x", st[i]); shown++; }
             }
             for (int k = 0; k < 14; k++) {
                 int best = -1;

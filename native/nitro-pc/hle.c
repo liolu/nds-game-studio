@@ -16,7 +16,8 @@ static void current_touch(TPData *d) {
     d->x = (u16)x;
     d->y = (u16)y;
     d->touch = (u16)(down != 0);
-    d->validity = 0;
+    extern const u32 nds_tp_validity; /* stylet leve : invalide en x et y (TP_VALIDITY_INVALID_XY), comme l'ARM7 */
+    d->validity = (u16)(!down && nds_tp_validity ? 3 : 0);
 }
 
 /* Rappel de l'echantillonnage automatique (TP_SetCallback) : seulement pour un jeu qui nomme hle_tp_set_callback et
@@ -24,6 +25,10 @@ static void current_touch(TPData *d) {
 static u32 tp_callback, auto_latest;
 void hle_tp_set_callback(u32 cb) { tp_callback = cb; }
 u32 hle_tp_latest_index(void) { return auto_latest; }
+/* Dernier point de l'echantillonnage automatique (brut, calibre), pour un jeu qui nomme ainsi ses deux fonctions dans patches.json :
+ * le jeu lit sinon le tampon par un pointeur que sa TP_RequestAutoSamplingStartAsync (remplacee ici) n'a pas range. */
+void hle_tp_latest_raw(u32 d) { current_touch((TPData *)DS(d)); }
+void hle_tp_latest_calibrated(u32 d) { current_touch((TPData *)DS(d)); }
 
 void hle_frame(void) {
     if (auto_buf)
@@ -53,6 +58,15 @@ u32 TP_WaitCalibratedResult(u32 d) {
     return 0;
 }
 void TP_GetCalibratedPoint(u32 disp, u32 raw) { *(TPData *)DS(disp) = *(const TPData *)DS(raw); }
+/* Lectures qui attendent l'ARM7 ou lisent le tampon automatique par l'etat interne du SDK (rempli par la vraie
+ * TP_RequestAutoSamplingStartAsync, remplacee ici) : seulement pour un jeu qui les nomme dans patches.json
+ * (Pokemon Diamant/HeartGold : TP_RequestRawSampling = TP_RequestSamplingAsync + TP_WaitRawResult). */
+u32 TP_WaitRawResult(u32 d) {
+    current_touch((TPData *)DS(d));
+    return 0;
+}
+void TP_GetLatestRawPointInAuto(u32 d) { current_touch((TPData *)DS(d)); }
+void TP_GetLatestCalibratedPointInAuto(u32 d) { current_touch((TPData *)DS(d)); }
 u32 TP_RequestAutoSamplingStartAsync(u32 vcount, u32 freq, u32 buf, u32 size) {
     auto_buf = buf ? (TPData *)DS(buf) : 0;
     auto_size = size & 0xFFFF;
@@ -110,6 +124,10 @@ u32 FSi_ReadRomCallback(u32 arc, u32 dst, u32 pos, u32 size) {
     if (nds_cb.rom_read) nds_mods_rom_read(pos, size, DS(dst));
     return 0;
 }
+
+/* "stubs" de patches.json : code que le jeu copie lui-meme en memoire avant de l'appeler (accord avec l'ARM7 au demarrage) ;
+ * ici l'ARM7 est deja pret, rien a attendre */
+u32 nds_stub_return(void) { return 0; }
 
 /* porte ("gates" de patches.json) : la fonction du jeu ne s'execute pas, par exemple une video que le runtime ne sait pas lire */
 int nds_gate_skip(u32 r0) { return 1; }

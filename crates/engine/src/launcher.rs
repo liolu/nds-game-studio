@@ -1999,6 +1999,10 @@ fn spawn_compat_game(list: &mut ChildSpawnerCommands, font: &Fonts, game: &crate
             }
             let color = if names.is_empty() { DIM } else { GOLD };
             card.spawn(text(font, parts.join("   -   "), 12.0, color));
+            // Où il s'arrête à l'essai (plantage, blocage), quand c'est noté
+            if let Some(stops) = crate::native_game::game_state(&version.code).and_then(|g| g.stops) {
+                card.spawn(text(font, t!("{}: stops {}", "{} : s'arrete {}", version.code, stops), 12.0, WARN));
+            }
         }
     });
 }
@@ -2473,6 +2477,9 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
                 };
                 t.spawn(text(font, t!("Code matched: {}   C: {}   Data: {}", "Code decompile : {}   C : {}   Donnees : {}", percent(game.code), percent(game.c), percent(game.data)), 15.0, TEXT));
                 t.spawn(text(font, t!("Playability: {play}", "Jouabilite : {play}"), 15.0, TEXT));
+                if let Some(stops) = &game.stops {
+                    t.spawn(text(font, t!("Where it stops: {stops}", "Ou ca s'arrete : {stops}"), 15.0, WARN));
+                }
             }
             if experimental {
                 t.spawn(text(font, tr("Experimental: this game may crash or show nothing yet.", "Experimental : ce jeu peut planter ou ne rien afficher pour l'instant."), 15.0, DIM));

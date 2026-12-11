@@ -184,6 +184,7 @@ class Lifter:
         self.sizes = {}
         self.debug_pc = False
         self.armcc_thumb = False  # cle "armcc_thumb" du jeu : code Thumb d armcc (tables de demi-mots, epilogues partages)
+        self.mwcc_thumb_switch = False  # cle "mwcc_thumb_switch" du jeu : aiguillages Thumb de mwcc (add pc, rX)
         self.eh_end_catch = None  # adresse de __end_catch : le jeu lance de vraies exceptions C++ (NDS_EH du PRELUDE)
         self.hook_all = False  # chaque fonction traduite passe par HOOK_ENTRY : un mod peut la remplacer
         self.hooked = {}  # (adresse, nom) -> (nom, k) : nds_hook_slot[k] de la fonction (deux overlays peuvent avoir la meme adresse)
@@ -401,6 +402,9 @@ class Lifter:
                 a, src = rv(ops[1]), ops[2]
             else:
                 a, src = d, ops[1]
+        if d is not None and re.fullmatch(r"0x[0-9a-f]+u", d):
+            # destination pc qu'aucun cas des sauts n'a prise (donnees lues comme du code) : rien d'assignable en C
+            return "nds_unhandled(__func__, 0x%x);" % ins.address
         val, carry = self.shifted(ins, src, setf and logic)
         pre = carry + " " if carry else ""
         if setf and not logic:
@@ -474,6 +478,9 @@ class Lifter:
             wb = "%s=%s;" % (base, off)
         elif pre_wb:
             wb = "%s=_a;" % base
+        if (wb and re.fullmatch(r"0x[0-9a-f]+u", base)) or (mn.startswith("ld") and re.fullmatch(r"0x[0-9a-f]+u", d or "")):
+            # reecriture de pc ou ldrh/ldrsh vers pc (donnees lues comme du code, Fairy Tail) : rien d'assignable en C
+            return "nds_unhandled(__func__, 0x%x);" % ins.address, False
         if mn == "ldrd":
             d2 = rv(ops[1])
             return s + "{u32 _x=RD32(_a&~3u),_y=RD32((_a&~3u)+4); %s %s=_x; %s=_y;}}" % (wb, d, d2), False
@@ -603,6 +610,10 @@ class Lifter:
             if self.prev_set_lr:
                 return "CALLF(nds_call_target(%s));" % name, False
             return "if (%s==MAGIC_LR) { %s } CALLF(nds_call_target(%s)); %s" % (name, RET, name, RET), True
+        if mn == "add" and self.mwcc_thumb_switch and self.cur_thumb:
+            text = self.mwcc_switch(ins, ops, labels)
+            if text:
+                return text, True
         # add pc, pc, rX, lsl #2 suivi d'une table de "b"
         if mn == "add":
             return self.jump_table(ins, ops, labels)
@@ -671,6 +682,98 @@ class Lifter:
             labels.add(target)
             self.extra_starts.append(target)
         return "switch (%s & ~1u) { %s default: nds_unhandled(__func__, %s); }" % (name, " ".join(cases), name)
+
+    def mwcc_switch(self, ins, ops, labels):
+        """Aiguillage Thumb de mwcc (cle "mwcc_thumb_switch" du jeu) :
+        adds rX, rI, rI ; add rX, pc ; ldrh rX, [rX, #k] ; lsls rX, rX, #16 ; asrs rX, rX, #16 ; add pc, rX.
+        La table de demi-mots signes suit le code ; la cible est (adresse du add pc) + 4 + valeur."""
+        if len(ops) != 2 or ops[1].type != ARM_OP_REG or len(self.recent) < 4:
+            return None
+        r = ops[1].reg
+        ad, ld, sl, sr = self.recent[-4:]
+        if not (ad.mnemonic == "add" and len(ad.operands) == 2 and ad.operands[0].reg == r and ad.operands[1].reg == ARM_REG_PC):
+            return None
+        if not (ld.mnemonic == "ldrh" and ld.operands[1].mem.base == r):
+            return None
+        if not (sl.mnemonic.startswith("lsl") and sr.mnemonic.startswith("asr")):
+            return None
+        # borne : "adds rX, rI, rI" juste avant le add rX, pc, puis "cmp rI, #n" un peu avant
+        dbl = self.decode(ad.address - 2, True)
+        count = None
+        if dbl is not None and dbl.mnemonic.startswith("add") and len(dbl.operands) == 3 and dbl.operands[1].reg == dbl.operands[2].reg:
+            idx = dbl.operands[1].reg
+            for back in range(2, 20, 2):
+                c = self.decode(dbl.address - back, True)
+                if c is not None and c.mnemonic == "cmp" and c.operands[0].reg == idx and c.operands[1].type == ARM_OP_IMM:
+                    # la borne haute : le cmp suivi de bgt/bhi/ble/bls (cle <= n) ou bge/bhs/blo (cle < n) ; un "cmp rI, #0 ; blt" ne compte pas
+                    # le branchement peut venir apres des instructions qui ne touchent pas aux drapeaux (Pokemon Diamant :
+                    # cmp ; str ; add r0, sp, #0 ; strb ; bhi)
+                    at, br = c.address + 2, ""
+                    while at < dbl.address:
+                        nxt = self.decode(at, True)
+                        if nxt is None:
+                            break
+                        m = nxt.mnemonic
+                        if m.startswith("b"):
+                            br = m
+                            break
+                        if m in ("cmp", "cmn", "tst") or (m.endswith("s") and not m.startswith(("ldm", "stm"))):
+                            break
+                        at += nxt.size
+                    if c.operands[1].imm == 0 and br in ("bge", "blt"):
+                        continue  # borne basse (cmp rI, #0 ; bge vers la table) : la borne haute est plus haut (Pokemon Noir)
+                    if br in ("bgt", "bhi", "ble", "bls"):  # sortie si > n, ou entree si <= n
+                        count = c.operands[1].imm + 1
+                    elif br in ("bge", "bhs", "blo"):
+                        count = c.operands[1].imm
+                    else:
+                        continue
+                    break
+            if count is None:
+                # cle decalee : "cmp rS, #haut ; bgt" puis "subs rI, #bas ; bmi" (rI copie de rS) -> haut - bas + 1 cases
+                low = None
+                for back in range(2, 24, 2):
+                    c = self.decode(dbl.address - back, True)
+                    if c is None:
+                        break
+                    if low is None and c.mnemonic.startswith("sub") and c.operands[0].reg == idx and c.operands[-1].type == ARM_OP_IMM:
+                        low = c.operands[-1].imm
+                    elif low is None and c.mnemonic.startswith("add") and c.operands[0].reg == idx and c.operands[-1].type == ARM_OP_IMM \
+                            and len(c.operands) == 3 and c.operands[1].reg not in (idx, ARM_REG_PC, ARM_REG_SP):
+                        low = -c.operands[-1].imm  # "adds rI, rS, #k ; bmi" : cles -k .. haut (Pokemon Diamant)
+                    elif low is not None and c.mnemonic == "cmp" and c.operands[1].type == ARM_OP_IMM:
+                        count = c.operands[1].imm - low + 1
+                        break
+            if count is None:
+                # bornes en registre (Pokemon Diamant) : "cmp rX, rH ; bgt" puis "subs rL, rH, #k ; subs rI, rX, rL ; bmi"
+                # -> cles rH - k .. rH, soit k + 1 cases
+                sub = self.decode(dbl.address - 4, True)
+                lowk = self.decode(dbl.address - 6, True)
+                if (sub is not None and lowk is not None and sub.mnemonic.startswith("sub") and len(sub.operands) == 3
+                        and sub.operands[0].reg == idx and sub.operands[2].type == ARM_OP_REG
+                        and lowk.mnemonic.startswith("sub") and lowk.operands[0].reg == sub.operands[2].reg
+                        and lowk.operands[-1].type == ARM_OP_IMM):
+                    hreg = lowk.operands[1].reg if len(lowk.operands) == 3 else lowk.operands[0].reg
+                    c = self.decode(dbl.address - 10, True)
+                    nxt = self.decode(dbl.address - 8, True)
+                    if (c is not None and nxt is not None and c.mnemonic == "cmp" and c.operands[1].type == ARM_OP_REG
+                            and c.operands[1].reg == hreg and nxt.mnemonic in ("bgt", "bhi")):
+                        count = lowk.operands[-1].imm + 1
+        if not count or count > 512:
+            return None
+        base = ad.address + 4 + ld.operands[1].mem.disp
+        pc4 = ins.address + 4
+        cases, seen = [], set()
+        for i in range(count):
+            off = int.from_bytes(self.memory(base + 2 * i, 2), "little", signed=True)
+            target = (pc4 + off) & ~1
+            if off & 0xFFFFFFFF not in seen:
+                seen.add(off & 0xFFFFFFFF)
+                cases.append("case 0x%xu: goto L%08x;" % (off & 0xFFFFFFFF, target))
+            labels.add(target)
+            self.extra_starts.append(target)
+        name = self.rv(ins, r)
+        return "switch ((u32)%s) { %s default: nds_unhandled(__func__, 0x%x); }" % (name, " ".join(cases), ins.address)
 
     def jump_table(self, ins, ops, labels):
         idx = ops[-1] if len(ops) >= 2 else None
@@ -776,6 +879,12 @@ class Lifter:
                 pads.append(pad)
                 labels.add(pad)
                 work.append(pad)
+        # accroche a l'interieur d'une fonction (patches.json "hooks" sur une etiquette de boucle) : appelee a chaque passage,
+        # pour une attente pure qui ne laisse jamais passer d'interruption (Brain Training) ; l'entree est traitee plus bas
+        for a in list(out):
+            if a != entry and a in self.hooks:
+                t, n, sz = out[a]
+                out[a] = ("if (1) { extern void %s(u32); %s(r0); } %s" % (self.hooks[a], self.hooks[a], t), n, sz)
         lines = []
         addrs = sorted(out)
         for i, a in enumerate(addrs):

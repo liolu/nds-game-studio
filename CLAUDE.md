@@ -59,6 +59,7 @@ Chaque jeu a son runtime dans son propre depot (`native/`, etiquette `runtime-v<
 6. Runtime du jeu : `runtime_sync.py <depot> <code> --apply [--bump]` dans un worktree du depot du jeu, exclure `native/` de pre-commit, PR, fusion sur accord, etiquette `runtime-v<n>` sur la fusion, attendre la release, puis l'entree `"runtime"` de l'index et le push du studio (l'index attend que la boite `native-toolchain-<TOOLCHAIN>` soit publiee : relancer « Native index » apres « Native toolchain »).
    Jeu de liolu/All-nds-decomp-games : `runtime_sync.py <All-nds-decomp-games>/games/<L>/<jeu> <code> --apply --bump` (verrou `build/pipeline.lock` du jeu ; pas de CI copiee, celle du depot sert a tous les jeux), commit avec le chemin `games/<L>/<jeu>/native` seulement (d'autres sessions travaillent dans ce depot), puis `git tag <jeu>/runtime-v<n>` et `git push origin main <jeu>/runtime-v<n>` : la CI « Native runtime » verifie et publie la release (une etiquette a la fois : GitHub ne lance rien quand plus de trois etiquettes sont poussees ensemble). L'entree de l'index est celle que le script affiche : `{"repo": "liolu/All-nds-decomp-games", "version": n, "tag": "<jeu>/runtime-v<n>"}`. Un launcher d'avant `"tag"` chercherait `runtime-v<n>` et echouerait : ne publier une telle entree qu'une fois le launcher qui lit `"tag"` sorti en `stable`.
 7. Le launcher ne lit l'index qu'au demarrage : apres une publication, le relancer.
+8. Version d'un autre pays (zone) d'un jeu deja natif : projet par `new_project.py` du studio de decompilation, puis `native/tools/zone_port.py ... --write` (traduit l'entree de `patches.json`), `export_zone.py`, essais sans fenetre ; ce que `zone_port` ne retrouve pas (SDK different, comme Pokemon Dash coreen) se cherche a la main. Le depot du jeu publie toutes ses zones dans la meme archive (`runtime_sync.py <depot> AL7E,AL7P,AL7J`).
 
 ## Notes de version (patch notes)
 
@@ -66,6 +67,18 @@ Chaque jeu a son runtime dans son propre depot (`native/`, etiquette `runtime-v<
 commit que le changement : ce que le joueur voit (ou ce qui change pour un createur de mods, pour le runtime),
 en francais simple, sans jargon. Un correctif qui ne change rien de visible s'y note aussi en une ligne. A la
 publication d'une version (`stable`), la section prend son numero et sa date et une nouvelle section vide commence.
+
+**La liste des jeux compatibles se tient a jour a chaque mise a jour** (page « Jeux compatibles » du launcher, nourrie
+par `native/games/index.json`) : un jeu porte, un jeu qui va plus loin ou qui ne marche plus, dans le meme commit :
+1. sa ligne dans `native/GAMES.md` : `build_all.py <projets> <roms> --only CODE,...` (les autres lignes restent ;
+   `<projets>` peut etre `All-nds-decomp-games/games`, la rom est prise dans `extract/`) ;
+2. `export_recipes.py <projets> <roms> --only CODE,...` pour sa recette et son entree d'`index.json` (le jeu y entre
+   en experimental ; une construction en echec dans GAMES.md n'y entre pas) ; il ne passe
+   dans `PLAYABLE` (`export_recipes.py`, statut ok, pastille verte) qu'une fois joue jusqu'en jeu par l'utilisateur ;
+   quand l'essai de l'utilisateur dit ou le jeu plante ou se bloque, le noter dans `STOPS` (`export_recipes.py`,
+   anglais + francais sans accents, montre sur la page du jeu et dans « Jeux compatibles ») et l'enlever une fois corrige ;
+3. le nom du jeu dans l'entree de `PATCHNOTES.md`.
+Un jeu qui n'est pas dans `index.json` n'apparait pas dans la liste, meme s'il tourne.
 
 ## Branches et versions
 

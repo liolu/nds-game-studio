@@ -251,9 +251,18 @@ struct IndexGame {
     code: Option<f32>,
     c: Option<f32>,
     data: Option<f32>,
+    /// Où le jeu s'arrête à l'essai (plantage, blocage), en anglais et en français : `STOPS` de `export_recipes.py`.
+    #[serde(default)]
+    stops: Option<Stops>,
     /// Le runtime de ce jeu vient de son dépôt (release `runtime-v<version>`) ; sans, de la boîte à outils commune.
     #[serde(default)]
     runtime: Option<GameRuntime>,
+}
+
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+struct Stops {
+    en: String,
+    fr: String,
 }
 
 #[derive(serde::Deserialize, Clone, Debug, PartialEq)]
@@ -285,10 +294,18 @@ pub struct GameState {
     pub c: Option<f32>,
     pub data: Option<f32>,
     pub play: String,
+    /// Où le jeu s'arrête à l'essai, dans la langue du launcher ; `None` s'il n'a pas été noté.
+    pub stops: Option<String>,
 }
 
 pub fn game_state(code: &str) -> Option<GameState> {
-    index().games.get(code).map(|g| GameState { code: g.code, c: g.c, data: g.data, play: g.play.clone() })
+    index().games.get(code).map(|g| GameState {
+        code: g.code,
+        c: g.c,
+        data: g.data,
+        play: g.play.clone(),
+        stops: g.stops.as_ref().map(|s| if crate::i18n::lang() == crate::i18n::Lang::Fr { s.fr.clone() } else { s.en.clone() }),
+    })
 }
 
 /// Lu une fois : le launcher le consulte pour chaque jeu de la vue. L'index téléchargé (`refresh_index`) passe avant celui du

@@ -7,6 +7,84 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Ajouts
 
+- **Runtime natif : plus de jeux qui démarrent** (essais sans fenêtre, pas encore à l'écran par un joueur, ni
+  sauvegarde ni son) : Pokémon Diamant USA et HeartGold USA (intro jusqu'aux scènes de la ville), Pokémon Noir et
+  Noir 2 (intro), Advance Wars: Days of Ruin USA (écran-titre puis intro), Dragon Quest Monsters Joker 2
+  Professional (menu-titre), WarioWare D.I.Y. (intro), Tomodachi Collection (premier écran), Cooking Mama (menus au stylet), Castlevania: Dawn of
+  Sorrow, Les Sims 2 : Animaux, Brain Training, Resident Evil DS, Zoo Keeper, Zoo Tycoon DS, Sudokumaniacs,
+  Powerpuff Girls Z (premiers écrans). Nouvel outil `native/tools/sdk_port.py` : trouve les fonctions du SDK que le
+  runtime remplace par comparaison avec les jeux déjà jouables (`--extra` : noms tirés d'une décompilation de la
+  même rom) ; il reconnaît aussi les lectures d'horloge, l'attente des listes 3D, les jeux du TwlSDK et les fonctions
+  chiffrées de DS Protect (sautées). Le traducteur lit maintenant les fonctions DS Protect de symbols.txt, qu'il
+  ignorait. Nouveaux réglages par jeu, désactivés par défaut : `nds_nvram` (mémoire flash du firmware),
+  `nds_twl_shared` (jeux du TwlSDK : zone système à 0x02FFF000, changement de fil en mode IRQ), `nds_gxfifo_irq`
+  (interruption de la FIFO 3D), `stubs` (code que le jeu copie lui-même en mémoire), `mwcc_thumb_switch`
+  (aiguillages Thumb de mwcc). Les jeux déjà jouables ne changent pas.
+- **Runtime natif : corrections après le premier essai à l'écran** (essais sans fenêtre avec Start, A et des
+  appuis au stylet) :
+  - Le stylet levé est maintenant « invalide », comme sur la console (`nds_tp_validity`). Des jeux croyaient le
+    stylet toujours posé et ne voyaient jamais un appui : Advance Wars: Days of Ruin passe l'écran-titre.
+  - Trois lectures du stylet attendaient l'ARM7 pour rien et sont maintenant remplacées : `TP_WaitRawResult`,
+    `TP_GetLatestRawPointInAuto`, et `TP_WaitCalibratedResult` en deux temps. `sdk_port.py` les reconnaît ; 35 jeux
+    de la session les gagnent, dont Pokémon Noir, Platine et SoulSilver, Les Sims 2 : Animaux et Code Lyoko.
+  - Le traducteur reconnaît deux formes d'aiguillage Thumb de plus (`mwcc_thumb_switch` : borne en registre, borne
+    basse `adds rI, rS, #k`). Pokémon Diamant et HeartGold ne plantent plus après l'écran-titre.
+  - Les overlays qui partagent une adresse sont traduits chacun à part (`"overlays": "multi"`, posé par
+    `sdk_port.py`) dans 52 jeux de la session. Castlevania: Dawn of Sorrow lance une partie.
+  - L'attente de la fin d'une liste 3D est accrochée dans 53 jeux de plus, y compris sous sa forme Thumb.
+    Pokémon Noir et Noir 2 dépassent l'écran-titre.
+  - Les accroches `nds_hook_spin` se posent aussi à l'intérieur d'une fonction, sur une boucle d'attente.
+    Brain Training passe le choix de la langue.
+  - Une liste de commandes du son hors de la mémoire est ignorée au lieu de planter : Dragon Quest Monsters Joker 2
+    Professional lance une partie.
+  - Nouveau réglage `nds_snd_old_ids` : numéros du son des premiers SDK dans un jeu au SDK récent. Zoo Keeper et
+    Zoo Tycoon DS lancent une partie.
+  - Nouveau réglage `nds_capture_3d` : capture de l'image du moteur principal vers la banque qu'il affiche
+    (DISPCAPCNT), montrée directement à la résolution du PC. L'écran du haut de Zoo Tycoon DS s'affiche.
+  - Nouveau réglage `nds_vblank_count` : le compteur d'images de la zone système (`OS_GetVBlankCount`) avance à
+    chaque image. Pokémon Noir 2 ne tourne plus sans fin après l'écran-titre.
+  - Nouveau réglage `nds_irq_mode` : pendant une interruption, le processeur est en mode IRQ, comme sur la console. Le
+    changement de fil attend donc la fin du gestionnaire. Brain Training ne se fige plus après le menu : un fil réveillé
+    par une alarme écrasait cette alarme, posée sur sa pile, avant que le gestionnaire ne la relise.
+  - Traducteur : une écriture dans `pc` par un chargement ou une écriture avec réécriture de l'adresse, venue de données
+    lues comme du code, devient « instruction non traduite » au lieu d'empêcher la compilation (les deux Fairy Tail).
+  - Launcher : la page d'un jeu et la page « Jeux compatibles » disent où le jeu s'arrête quand un essai l'a noté
+    (« Où ça s'arrête : plante après l'intro du professeur… »). La valeur vient de l'index (`stops`, tenu dans
+    `export_recipes.py`).
+  - Jouables après l'essai à l'écran : Tomodachi Collection, Cooking Mama, Powerpuff Girls Z, DQM Joker 2 Pro,
+    WarioWare D.I.Y., Advance Wars: Days of Ruin, Les Sims 2 : Animaux, Zoo Keeper, Zoo Tycoon DS.
+  - Nouveau réglage `nds_snd_src_check` (les quatre Pokémon) : une séquence, une banque ou une onde placée hors de la
+    mémoire (adresse jamais initialisée, 0xAAAA…) est ignorée au lieu de faire planter le son. Pokémon Noir ne plante
+    plus à la fin de l'intro de la professeure.
+  - DS Protect dans les overlays : `sdk_port.py` pose aussi des portes (`nds_gate_skip`) sur les fonctions chiffrées
+    des overlays, et sur les points d'entrée d'un overlay qui n'est que la bibliothèque anti-copie. Une porte peut
+    viser un seul overlay (`"ovNNN:0x…"` dans `gates`) quand un autre overlay a une fonction à la même adresse. Le
+    nouveau `overlay_fallback` fait prendre cet overlay par l'aiguillage quand la mémoire ne ressemble à aucun
+    candidat : son code est déchiffré pendant le jeu. Concerne Pokémon Noir, Noir 2, HeartGold, SoulSilver,
+    Blue Dragon, Crafting Mama, les deux Fairy Tail, Professeur Layton et le Spectre, Radiant Historia, SaGa 3 et
+    Toy Story 3. Pokémon Noir 2 et HeartGold plantaient au passage en jeu, dans cette bibliothèque.
+  - Overlays : nouvelle clé `ov_missing_calls` (Pokémon HeartGold, SoulSilver). Un appel que dsd n'a rattaché à aucun
+    module, qui tombe pile à la fin d'une fonction d'un overlay et sur un `push`, devient une fonction de cet overlay.
+    HeartGold s'arrêtait pendant l'intro du professeur : dsd range la fin du code d'ov002 en `.rodata`, et 9 fonctions
+    y manquaient (recherche jusqu'au début de `.data`).
+  - Jouables après le troisième essai : Pokémon Noir, Pokémon Noir 2.
+  - Journal : quand aucun overlay chargé ne correspond à une adresse appelée, `runtime.log` donne les mots en mémoire à
+    cette adresse, pour retrouver l'overlay vraiment chargé.
+  - Essais : `--keys @fichier` lit le script des touches dans un fichier (la ligne de commande est coupée à 2047
+    caractères sous Windows : les longs essais perdaient leurs appuis).
+  - Essais : `--snd-log` (commandes du son) et `--spin-log` (état des interruptions dans une boucle d'attente).
+  Les jeux qui ne prennent pas ces réglages ne changent pas.
+- **Jeux compatibles : 43 jeux de plus dans la liste** (111 au lieu de 68), en expérimental : ceux portés ci-dessus
+  et ceux qui se construisent mais ne vont pas encore loin. Les 50 qui y étaient déjà ont leur recette refaite avec
+  leurs réglages. `build_all.py` et `export_recipes.py` lisent les jeux rangés par lettre (All-nds-decomp-games) et
+  prennent `--only` sans toucher aux autres ; un jeu qui ne se construit pas n'entre plus dans la liste.
+- **Versions d'autres pays jouables en natif** : Lego Star Wars II Europe (AL7P) et Japon (AL7J), Les Sims 2
+  USA (ASJE), Pokémon Dash Japon (APDJ), Europe (APDP) et Corée (APDK). Chaque version prend le runtime du dépôt
+  de son jeu (une seule archive pour toutes les versions d'un jeu) ; les versions déjà jouables gardent le leur.
+  Essayées sans fenêtre : Lego jusqu'à la cantina, Les Sims 2 jusqu'à Create-a-Sim, Pokémon Dash jusqu'à
+  l'entraînement. Pas encore essayées à l'écran par un joueur, ni la sauvegarde, ni le son. Pour Pokémon Dash
+  Corée seulement, le runtime sait lire la carte avec le pilote propre au jeu sans le reste du vieux SDK
+  (`nds_card_bus`, `nds_dma_edge`).
 - **Jukebox** (bouton de la barre de gauche) : les musiques des jeux de votre bibliothèque jouent en fond pendant
   que vous êtes dans le launcher, et s'arrêtent quand un jeu démarre. Lecture, pause, précédent, suivant, arrêter,
   ordre aléatoire, volume ; une étoile met un morceau en favori, et « Favoris seulement » ne joue que la playlist
