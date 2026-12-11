@@ -40,6 +40,8 @@ La colonne « Essai » vient d'un relevé sous Windows ; la colonne « macOS » 
 | how-to-train-your-dragon | BHDP | 0 | ok | plante : acces memoire invalide 12800cc (ecriture) eip=1000e340 esp=20fffde0 ar, rien a l'ecran | pas essaye |
 | iron-man-2 | B2IE | 2 | ok | tourne, image 0, rien a l'ecran | pas essaye |
 | legend-of-zelda-the-phantom-hourglass | AZEP | 62 | ok | plante : instruction non traduite aucun overlay charge ici @211fc8c, rien a l'ecran | pas essaye |
+| lego-star-wars-ii-the-original-trilo-eu | AL7P | 0 | ok | tourne, image 1140, affiche | pas essaye |
+| lego-star-wars-ii-the-original-trilo-jp | AL7J | 0 | ok | tourne, image 1140, affiche | pas essaye |
 | lego-star-wars-ii-the-original-trilogy | AL7E | 0 | ok | tourne, image 1080, affiche | demarre sans fenetre jusqu'a l'ecran titre (arm64 et x86_64) ; ecran du launcher : pas verifie |
 | livly-garden | BLIJ | 27 | ok | plante : saut vers une adresse DS sans fonction : 2055a84, rien a l'ecran | pas essaye |
 | luminous-arc-2 | YL2P | 4 | ok | tourne, image 1140, rien a l'ecran | pas essaye |
@@ -59,6 +61,9 @@ La colonne « Essai » vient d'un relevé sous Windows ; la colonne « macOS » 
 | pokemon-black | IRBO | 237 | ok | tourne, image 1140, affiche | pas essaye |
 | pokemon-black-version-2 | IREO | 344 | ok | tourne, image 1140, affiche | pas essaye |
 | pokemon-dash | APDE | 2 | ok | essaye jusqu'en course, 60 images/s, stylet ; une course entiere et la sauvegarde pas encore essayees | pas essaye |
+| pokemon-dash-eu | APDP | 2 | ok | tourne, image 1140, affiche | pas essaye |
+| pokemon-dash-jp | APDJ | 2 | ok | tourne, image 1140, affiche | pas essaye |
+| pokemon-dash-kor | APDK | 2 | ok | tourne, image 1140, affiche | pas essaye |
 | pokemon-diamond-usa | ADAE | 87 | ok | tourne, image 1140, affiche | pas essaye |
 | pokemon-heartgold-usa | IPKE | 129 | ok | tourne, image 1140, affiche | pas essaye |
 | pokemon-mystery-dungeon-blue-rescue-team | APHP | 145 | ok | tourne, image 1140, affiche | pas essaye |
@@ -83,6 +88,7 @@ La colonne « Essai » vient d'un relevé sous Windows ; la colonne « macOS » 
 | sims-2-the | ASJP | 19 | ok | essaye jusqu'en jeu : Create-a-Sim, Strangetown, dialogues ; vieux SDK, exceptions C++, overlays multi, decompresseur ITCM fusionne (merge), tables Thumb d'armcc ; un ecran bleu vu une fois par le joueur, pas reproduit | pas essaye |
 | sims-2-the-castaway | YS2E | 0 | ok | plante : saut vers une adresse DS sans fonction : 20da8bc, rien a l'ecran | pas essaye |
 | sims-2-the-pets | A4OP | 0 | ok | tourne, image 1140, affiche | pas essaye |
+| sims-2-the-usa | ASJE | 19 | ok | tourne, image 1140, affiche | pas essaye |
 | spider-man-2-eu | AS2P | 0 | ok | tourne, image 0, rien a l'ecran | pas essaye |
 | spider-man-2-usa | AS2E | 0 | ok | tourne, image 0, rien a l'ecran | pas essaye |
 | spider-man-shattered-dimensions | B3PP | 0 | ok | tourne, image 0, rien a l'ecran | pas essaye |

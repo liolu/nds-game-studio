@@ -171,4 +171,8 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Changements
 
+- Runtimes : les versions d'autres pays de Lego Star Wars II (Europe, Japon), Pokémon Dash (Europe, Japon, Corée) et
+  Les Sims 2 (USA) prennent leur runtime dans leur dossier de liolu/All-nds-decomp-games (`<jeu>/runtime-v1`). Les
+  releases attendues dans les dépôts de ces jeux n'avaient jamais été publiées : ces versions ne se téléchargeaient pas.
+
 - La page de la zone du bas d'un jeu garde sa position quand elle se refait (réglages changés un par un).

@@ -166,8 +166,9 @@
    "data": 93.1,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/lego-star-wars-ii-the-original-trilogy-decomp",
-    "version": 4
+    "repo": "liolu/All-nds-decomp-games",
+    "version": 1,
+    "tag": "lego-star-wars-ii-the-original-trilo-jp/runtime-v1"
    },
    "status": "ok"
   },
@@ -177,8 +178,9 @@
    "data": 93.1,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/lego-star-wars-ii-the-original-trilogy-decomp",
-    "version": 4
+    "repo": "liolu/All-nds-decomp-games",
+    "version": 1,
+    "tag": "lego-star-wars-ii-the-original-trilo-eu/runtime-v1"
    },
    "status": "ok"
   },
@@ -217,8 +219,9 @@
    "data": 97.22,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/pokemon-dash-decomp",
-    "version": 3
+    "repo": "liolu/All-nds-decomp-games",
+    "version": 1,
+    "tag": "pokemon-dash-jp/runtime-v1"
    },
    "status": "ok"
   },
@@ -228,8 +231,9 @@
    "data": 97.22,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/pokemon-dash-decomp",
-    "version": 3
+    "repo": "liolu/All-nds-decomp-games",
+    "version": 1,
+    "tag": "pokemon-dash-kor/runtime-v1"
    },
    "status": "ok"
   },
@@ -239,8 +243,9 @@
    "data": 97.22,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/pokemon-dash-decomp",
-    "version": 3
+    "repo": "liolu/All-nds-decomp-games",
+    "version": 1,
+    "tag": "pokemon-dash-eu/runtime-v1"
    },
    "status": "ok"
   },
@@ -331,8 +336,9 @@
    "data": 97.66,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/sims-2-the-decomp",
-    "version": 2
+    "repo": "liolu/All-nds-decomp-games",
+    "version": 1,
+    "tag": "sims-2-the-usa/runtime-v1"
    },
    "status": "ok"
   },

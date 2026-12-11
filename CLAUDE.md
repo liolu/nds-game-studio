@@ -43,7 +43,7 @@ Chaque jeu peut partager un format avec d'autres et en differer sur un detail. R
 
 ## Runtime natif : un runtime par jeu
 
-Chaque jeu a son runtime dans son propre depot (`native/`, etiquette `runtime-v<n>`, `native/tools/runtime_sync.py`), ou dans son dossier de liolu/All-nds-decomp-games (`games/<L>/<jeu>/native/`, etiquette `<jeu>/runtime-v<n>`, entree de l'index avec `"tag"`) : Harvest Moon, Heroes of Mana, Pokemon Dash, Rayman, Tom et Jerry ; Lego et Les Sims 2 gardent leur depot. Le `native/` du studio n'est que la source commune. Regles :
+Chaque jeu a son runtime dans son propre depot (`native/`, etiquette `runtime-v<n>`, `native/tools/runtime_sync.py`), ou dans son dossier de liolu/All-nds-decomp-games (`games/<L>/<jeu>/native/`, etiquette `<jeu>/runtime-v<n>`, entree de l'index avec `"tag"`) : Harvest Moon, Heroes of Mana, Pokemon Dash, Rayman, Tom et Jerry ; Lego et Les Sims 2 gardent leur depot pour leur version principale ; les versions d'autres pays (zones) ont leur runtime dans leur dossier de liolu/All-nds-decomp-games. Le `native/` du studio n'est que la source commune. Regles :
 
 1. Un changement fait pour un jeu ne change jamais un autre jeu : dans le runtime, tout nouveau comportement est desactive par defaut et s'active par une valeur de ce jeu dans `native/games/patches.json` (`values` : `nds_old_sdk`, `nds_stack_margin`, `nds_stack_reuse`, `nds_long_args`...) ; dans le traducteur, par une cle de ce jeu (`overlays`, `shared_regs`, `stack_args`, `gates`). Sans la cle, le code genere et le module des autres jeux restent identiques.
 2. Les autres jeux ne se reessaient pas sans raison et leurs depots ne se resynchronisent pas sans demande : chaque jeu choisit quand il suit le studio.
