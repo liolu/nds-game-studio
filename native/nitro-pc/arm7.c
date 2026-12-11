@@ -12,7 +12,7 @@ typedef struct SNDCommand {
     u32 arg[4];
 } SNDCommand;
 
-extern const u32 nds_old_sdk, nds_snd_new_ids;
+extern const u32 nds_old_sdk, nds_snd_new_ids, nds_snd_old_ids;
 static volatile u32 *shared; /* SNDSharedWork (dans la memoire DS) : son premier mot compte les listes de commandes traitees */
 static u32 logged;
 
@@ -21,10 +21,22 @@ volatile u32 *snd_shared(void) { return shared; }
 
 /* addr : adresse DS de la premiere commande, chainees par adresses DS */
 static void snd_list(u32 addr) {
+    /* une liste hors de la memoire principale est ignoree au lieu de planter (DQM Joker 2 Pro envoie 0x8e3b50, remplie de 0xff) ;
+     * seul un jeu qui plantait ici change de comportement */
     for (SNDCommand *c = addr ? (SNDCommand *)DS(addr) : 0; c; c = c->next ? (SNDCommand *)DS(c->next) : 0) {
+        u32 at = (u32)((u8 *)c - DS(0));
+        if (at - 0x02000000u >= 0x01000000u) {
+            static u32 bad;
+            if (bad++ < 8) nds_log("liste du son hors memoire : %x (message %x)", at, addr);
+            break;
+        }
         /* SDK des premiers jeux : trois commandes de moins apres PREPARE_SEQ (SHARED_WORK = 26 au lieu de 29) ;
          * nds_snd_new_ids (Sims 2) : vieux SDK pour le reste, mais les numeros du son sont deja ceux d'aujourd'hui */
-        u32 id = nds_old_sdk && !nds_snd_new_ids && c->id >= 3 ? c->id + 3 : c->id;
+        /* nds_snd_old_ids (Zoo Keeper) : fils du SDK recent, mais numeros du son des premiers SDK (SHARED_WORK = 26) */
+        u32 id = ((nds_old_sdk && !nds_snd_new_ids) || nds_snd_old_ids) && c->id >= 3 ? c->id + 3 : c->id;
+        static int snd_log = -1, snd_logged; /* essais : --snd-log ecrit les 200 premieres commandes du son */
+        if (snd_log < 0) snd_log = nds_arg("--snd-log", 0);
+        if (snd_log && snd_logged++ < 200) nds_log("son : commande %u (jeu %u) %x %x %x %x", id, c->id, c->arg[0], c->arg[1], c->arg[2], c->arg[3]);
         if (id == 29) snd_set_shared(c->arg[0]);
         snd_command(id, c->arg);
     }

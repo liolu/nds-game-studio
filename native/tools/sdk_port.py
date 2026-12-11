@@ -131,6 +131,16 @@ def arm_insns(side, addr, size):
     return list(md.disasm(raw, addr))
 
 
+def thumb_insns(side, addr, size):
+    import capstone
+    raw = side.read("main", addr, size)
+    if not raw:
+        return []
+    md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+    md.detail = True
+    return list(md.disasm(raw, addr))
+
+
 def constants(side, insns):
     """Valeurs que la fonction met dans un registre : litteraux (ldr rX, [pc, #]) et immediats (mov rX, #)."""
     import capstone.arm as A
@@ -180,9 +190,10 @@ def ge_wait_loops(dst):
     registre ne laisse jamais passer ici : une accroche a l'entree la delivre."""
     found = []
     for a, (_, size, thumb) in dst.modules["main"]["funcs"].items():
-        if thumb or size != 0x18:
+        if (thumb and size != 0x10) or (not thumb and size != 0x18):
             continue
-        i = arm_insns(dst, a, 0x14)
+        # forme Thumb (Pokemon Noir 2) : memes cinq instructions sur 2 octets, puis le litteral
+        i = thumb_insns(dst, a, 0xa) if thumb else arm_insns(dst, a, 0x14)
         if (len(i) == 5 and i[0].mnemonic == "ldr" and "pc" in i[0].op_str and i[1].mnemonic == "ldr"
                 and i[2].mnemonic == "cmp" and i[2].op_str.endswith("#0") and i[3].mnemonic == "bne"
                 and i[3].operands[0].imm == i[1].address and i[4].mnemonic == "bx"):
@@ -225,7 +236,54 @@ def dsprot_gates(target):
             m = re.match(r"\S+ kind:function\(.*dsprot_range=.* addr:0x([0-9a-f]+)", line)
             if m:
                 out.append(int(m.group(1), 16))
-    return out
+    # overlays (Pokemon Noir 2, ov337) : un overlay fait surtout de fonctions chiffrees est la bibliotheque DS Protect ;
+    # ses points d'entree appeles d'ailleurs sautent aussi (leur code mene au chiffre). Une adresse qu'un autre overlay
+    # a aussi pour fonction reste sans porte : la porte vaudrait pour lui aussi.
+    for arm9 in Path(target).glob("config/*/arm9"):
+        funcs, prot = {}, {}
+        for f in sorted(arm9.glob("overlays/ov*/symbols.txt")):
+            num = int(f.parent.name[2:])
+            for line in f.read_text(errors="replace").splitlines():
+                m = re.match(r"\S+ kind:function\((.*)\) addr:0x([0-9a-f]+)", line)
+                if m:
+                    a = int(m.group(2), 16)
+                    funcs.setdefault(num, set()).add(a)
+                    if "dsprot" in m.group(1):
+                        prot.setdefault(num, set()).add(a)
+        for num, fs in funcs.items():
+            p = prot.get(num, set())
+            if not p:
+                continue
+            entries = set(p)
+            if len(p) * 2 >= len(fs):
+                for rf in [arm9 / "relocs.txt"] + sorted(arm9.glob("overlays/ov*/relocs.txt")):
+                    if rf.parent.name == "ov%03d" % num:
+                        continue
+                    for line in rf.read_text(errors="replace").splitlines():
+                        m = re.search(r"kind:(\w+) to:0x([0-9a-f]+).* module:overlay\((\d+)\)", line)
+                        if m and int(m.group(3)) == num and (int(m.group(2), 16) & ~1) in fs:
+                            entries.add(int(m.group(2), 16) & ~1)
+            shared = {a for a in entries if any(a in other for n, other in funcs.items() if n != num)}
+            out += sorted(entries - shared)
+            # une adresse partagee : porte de cet overlay seulement ("ovNNN:0x...") ; l'aiguillage d'overlays le prend
+            # par defaut ("overlay_fallback"), sa memoire dechiffree ne ressemblant jamais a l'image de la rom
+            out += ["ov%03d:0x%08x" % (num, a) for a in sorted(shared)]
+            if len(p) * 2 >= len(fs):
+                DSPROT_OVERLAYS.setdefault(str(target), set()).add(num)
+    return sorted(set(out), key=str)
+
+
+DSPROT_OVERLAYS = {}  # projet -> overlays DS Protect (dsprot_gates)
+
+
+def overlapping_overlays(target):
+    """Des overlays a la meme adresse : chacun doit etre traduit a part ("overlays": "multi"), sinon le premier venu
+    l'emporte et un autre overlay charge la tourne du mauvais code (Castlevania: Dawn of Sorrow)."""
+    for y in Path(target).glob("extract/*/arm9_overlays/overlays.yaml"):
+        ov = sorted((int(b), int(b) + int(c)) for b, c in re.findall(r"base_address: (\d+)\s+code_size: (\d+)", y.read_text()))
+        if any(ov[i + 1][0] < ov[i][1] for i in range(len(ov) - 1)):
+            return True
+    return False
 
 
 def tp_by_command(dst, names):
@@ -269,8 +327,51 @@ def tp_by_command(dst, names):
                     auto.append((a, calls[0]))
         if len(cands) == 1:
             out["TP_WaitCalibratedResult"] = cands[0]
+            # sa premiere fonction appelee : TP_WaitRawResult (attend l'ARM7), qu'appelle aussi TP_RequestRawSampling
+            raw = [i.operands[0].imm for i in arm_insns(dst, cands[0], dst.modules["main"]["funcs"][cands[0]][1]) if i.mnemonic == "bl"][0]
+            if raw not in names and "TP_WaitRawResult" not in have:
+                out["TP_WaitRawResult"] = raw
         if len(auto) == 1:
             out["hle_tp_latest_calibrated"], out["hle_tp_latest_raw"] = auto[0]
+    # Lectures par l'etat interne du SDK (celui que lit TP_WaitBusy) : la vraie TP_RequestAutoSamplingStartAsync,
+    # remplacee, ne le remplit plus, et l'ARM7 n'y repond pas.
+    funcs = dst.modules["main"]["funcs"]
+    if busy and busy in funcs:
+        state = {v for _, v in constants(dst, arm_insns(dst, busy, funcs[busy][1]))}
+        idx, rawwait, rawauto = [], [], []
+        for a, (_, size, thumb) in sorted(funcs.items()):
+            if not (lo <= a < hi) or thumb or not size or a == cal or a == busy:
+                continue
+            ins = arm_insns(dst, a, size)
+            if not state & {v for _, v in constants(dst, ins)}:
+                continue
+            bls = [i.operands[0].imm for i in ins if i.mnemonic == "bl"]
+            if size == 0x10 and [i.mnemonic for i in ins[:3]] == ["ldr", "ldrh", "bx"]:
+                idx.append(a)  # TP_GetLatestIndexInAuto : return tpState.index
+            elif size <= 0x80 and bls == [busy]:
+                rawwait.append(a)  # TP_WaitRawResult
+            elif 0x140 <= size <= 0x200 and not bls:
+                rawauto.append(a)  # TP_GetLatestRawPointInAuto
+        # TP_WaitCalibratedResult en deux temps (Les Sims 2 Animaux) : TP_WaitBusy puis TP_GetCalibratedResult, qui lit le
+        # dernier point dans l'etat du SDK et appelle TP_GetCalibratedPoint
+        if cal and "TP_WaitCalibratedResult" not in have and "TP_WaitCalibratedResult" not in out:
+            two = []
+            for a, (_, size, thumb) in sorted(funcs.items()):
+                if not (lo <= a < hi) or thumb or not size or size > 0x20:
+                    continue
+                bls = [i.operands[0].imm for i in arm_insns(dst, a, size) if i.mnemonic == "bl"]
+                if len(bls) == 2 and bls[0] == busy and bls[1] in funcs and not funcs[bls[1]][2]:
+                    inner = arm_insns(dst, bls[1], funcs[bls[1]][1])
+                    if [i.operands[0].imm for i in inner if i.mnemonic == "bl"] == [cal] and state & {v for _, v in constants(dst, inner)}:
+                        two.append(a)
+            if len(two) == 1:
+                out["TP_WaitCalibratedResult"] = two[0]
+        if len(idx) == 1:
+            out["hle_tp_latest_index"] = idx[0]
+        if len(rawwait) == 1 and "TP_WaitRawResult" not in have and "TP_WaitRawResult" not in out:
+            out["TP_WaitRawResult"] = rawwait[0]
+        if len(rawauto) == 1 and not {"TP_GetLatestRawPointInAuto", "hle_tp_latest_raw"} & (set(have) | set(out)):
+            out["TP_GetLatestRawPointInAuto"] = rawauto[0]
     return out
 
 
@@ -466,6 +567,8 @@ def port(root, target, donors_only=None, verbose=False, extra=None):
         out_names[hexa(addr)] = n
         notes.append("%s 0x%08x : comparaison approchee (%s)" % (n, addr, why))
     for n, a in tp_by_command(dst, {int(k, 16): v for k, v in out_names.items()}).items():
+        for k in [k for k, v in out_names.items() if v == n and k != hexa(a)]:
+            del out_names[k]  # signature des donneurs trop courante (Pokemon Diamant : un autre accesseur de 3 instructions)
         out_names[hexa(a)] = n
         notes.append("%s 0x%08x : reconnue par sa commande ARM7" % (n, a))
     for n, a in rtc_by_layout(dst, {int(k, 16): v for k, v in out_names.items()}).items():
@@ -507,15 +610,22 @@ def port(root, target, donors_only=None, verbose=False, extra=None):
         notes.append("OSi_ThreadInfo 0x%08x : lu dans OS_SelectThread (au lieu de %s)" % (t, data.get("OSi_ThreadInfo")))
         data["OSi_ThreadInfo"] = hexa(t)
     entry = {"names": dict(sorted(out_names.items(), key=lambda kv: kv[0]))}
+    # stylet leve = echantillon invalide, comme l'ARM7 (des jeux ne lisent que la validite)
+    entry["values"] = {"nds_tp_validity": "1"}
     if old_sdk:
-        entry["values"] = {"nds_old_sdk": "1"}
+        entry["values"]["nds_old_sdk"] = "1"
     if twl_shared(dst):
         entry.setdefault("values", {})["nds_twl_shared"] = "1"
         notes.append("TwlSDK : zone systeme a 0x02FFFC00 -> nds_twl_shared")
+    if overlapping_overlays(target):
+        entry["overlays"] = "multi"
+        notes.append("overlays qui se chevauchent -> \"overlays\": \"multi\"")
     prot = dsprot_gates(target)
     if prot:
-        entry["gates"] = {hexa(a): "nds_gate_skip" for a in prot}
+        entry["gates"] = {(a if isinstance(a, str) else hexa(a)): "nds_gate_skip" for a in prot}
         notes.append("DS Protect : %d fonctions chiffrees sautees (gates)" % len(prot))
+        if DSPROT_OVERLAYS.get(str(target)):
+            entry["overlay_fallback"] = sorted(DSPROT_OVERLAYS[str(target)])
     waits = ge_wait_loops(dst)
     if waits:
         entry["hooks"] = {hexa(a): "nds_hook_spin" for a in waits}
@@ -563,6 +673,10 @@ def main():
         for k in ("names", "data", "hooks", "gates"):
             if k in entry:
                 cur.setdefault(k, {}).update({x: y for x, y in entry[k].items() if x not in cur.get(k, {})})
+        if "overlays" in entry:
+            cur.setdefault("overlays", entry["overlays"])
+        if "overlay_fallback" in entry:
+            cur["overlay_fallback"] = sorted(set(cur.get("overlay_fallback", [])) | set(entry["overlay_fallback"]))
         cur.setdefault("arm_stack", True)
         cur.setdefault("lift_parts", 4)
         if code not in trusted():

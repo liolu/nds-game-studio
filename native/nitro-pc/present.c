@@ -25,6 +25,13 @@ void present_init(void) {
     if (nds_arg("--frames", &v) && v) { while (*v) max_frames = max_frames * 10 + *v++ - '0'; }
     if (nds_arg("--dumpfrom", &v) && v) { while (*v) dump_from = dump_from * 10 + *v++ - '0'; }
     nds_arg("--keys", &key_script);
+    /* --keys @fichier : le script vient d'un fichier (la ligne de commande est coupee a 2047 caracteres sans nds_long_args) */
+    if (key_script && key_script[0] == '@') {
+        static char keys_buf[1 << 20];
+        u32 n = os_file_read(key_script + 1, keys_buf, sizeof keys_buf - 1);
+        keys_buf[n] = 0;
+        key_script = keys_buf;
+    }
     if (nds_arg("--scale", &v) && v) { cfg_scale = 0; while (*v) cfg_scale = cfg_scale * 10 + *v++ - '0'; }
     if (nds_arg("--dswidth", &v) && v) { cfg_width = 0; while (*v) cfg_width = cfg_width * 10 + *v++ - '0'; }
     if (nds_arg("--shm", &v) && v) {
@@ -142,7 +149,10 @@ void present_frame(void) {
         REG16(0x027FFFA8u) = (u16)xy;
         /* dernier releve du stylet pour le SDK : x 12 bits, y 12 bits, touche */
         REG16(0x027FFFAAu) = (u16)((touch_x & 0xFFF) | ((touch_y & 0xF) << 12));
-        REG16(0x027FFFACu) = (u16)(((touch_y >> 4) & 0xFF) | (touch_down ? 0x100 : 0));
+        /* nds_tp_validity : stylet leve = echantillon invalide en x et y (bits 9-10 = 3), comme l'ARM7 ; des jeux
+         * (Advance Wars: Days of Ruin, Pokemon Diamant) ne lisent que la validite pour savoir si le stylet est pose */
+        extern const u32 nds_tp_validity;
+        REG16(0x027FFFACu) = (u16)(((touch_y >> 4) & 0xFF) | (touch_down ? 0x100 : (nds_tp_validity ? 0x600 : 0)));
         extern const u32 nds_twl_shared; /* TwlSDK : meme zone a 0x02FFF000 (io_init) */
         if (nds_twl_shared) nds_copy(DS(0x02FFFFA8u), DS(0x027FFFA8u), 6);
     }

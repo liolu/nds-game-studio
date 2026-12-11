@@ -77,7 +77,16 @@ void nds_fatal(const char *fmt, ...) {
     os_exit(3);
 }
 
-void nds_unhandled(const char *f, u32 pc) { nds_fatal("instruction non traduite %s @%x", f, pc); }
+void nds_unhandled(const char *f, u32 pc) {
+    /* aiguillage d'overlays sans candidat (native_build.OV_PICK) : la memoire a cette adresse dit quel overlay est vraiment
+     * charge (a comparer aux images des overlays), et l'adresse ARM d'ou vient l'appel */
+    if (pc >= 0x02000000u && pc < 0x03000000u && f[0] == 'a' && f[1] == 'u' && f[2] == 'c') {
+        extern u32 nds_pc, nds_lr;
+        const u32 *w = (const u32 *)DS(pc & ~3u);
+        nds_log("overlay introuvable a %x : memoire %08x %08x %08x %08x %08x %08x %08x %08x, arm=%x lr=%x", pc, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], nds_pc, nds_lr);
+    }
+    nds_fatal("instruction non traduite %s @%x", f, pc);
+}
 void nds_missing(const char *name) { nds_fatal("fonction absente : %s", name); }
 
 /* ------------------------------------------------------------------ arguments */

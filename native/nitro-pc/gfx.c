@@ -416,14 +416,34 @@ static inline u16 darken(u16 c, u32 evy) {
     return (u16)((r - (r * evy >> 4)) | ((g - (g * evy >> 4)) << 5) | ((b - (b * evy >> 4)) << 10));
 }
 
+/* nds_capture_3d (Zoo Tycoon DS) : capture (DISPCAPCNT) de la source A seule, 256x192, dans la banque que le mode 2 affiche ;
+ * renvoie 1 pour la 3D seule (bit 24), 2 pour l'image du moteur principal (2D + 3D), 0 sinon */
+extern const u32 nds_capture_3d;
+static int capture_shown(const Eng *e) {
+    u32 cap = *(const u32 *)(e->io + 0x64);
+    if (!(cap >> 31) || ((cap >> 29) & 3) != 0 || ((cap >> 20) & 3) != 3 || ((cap >> 18) & 3) != 0
+        || ((cap >> 16) & 3) != ((e->dispcnt >> 18) & 3))
+        return 0;
+    return cap >> 24 & 1 ? 1 : 2;
+}
+
 /* Les 256x192 pixels d'un moteur ; renvoie s'il montre la 3D */
 static int render_engine(const Eng *base, u32 *screen) {
     Eng e = *base;
     e.dispcnt = *(const u32 *)e.io;
     u32 dm = (e.dispcnt >> 16) & 3;
     int with3d = 0;
+    int cap = e.main && dm == 2 && nds_capture_3d ? capture_shown(&e) : 0;
+    if (cap == 2) { /* la banque affichee recoit l'image du moteur : on la montre directement, a la resolution du PC */
+        e.dispcnt = (e.dispcnt & ~0x30000u) | 0x10000u;
+        dm = 1;
+    }
     if (dm == 0) {
         for (int i = 0; i < 256 * 192; i++) screen[i] = PIXEL(0x7FFF, K_SOLID, 0);
+    } else if (cap == 1) {
+        /* la banque affichee recoit la capture de la 3D seule, image par image : la 3D, directement, a la resolution du PC */
+        for (int i = 0; i < 256 * 192; i++) screen[i] = PIXEL(0, K_3D, 0);
+        with3d = 1;
     } else if (e.main && dm == 2) {
         const u16 *src = (const u16 *)snap.lcdc[(e.dispcnt >> 18) & 3];
         for (int i = 0; i < 256 * 192; i++) screen[i] = PIXEL(src[i] & 0x7FFF, K_SOLID, 0);
@@ -618,7 +638,21 @@ static void compose_band(void *arg, int band, int bands) {
     }
 }
 
+/* nds_capture_3d : derniere image capturee (a la resolution du PC), remontree tant que la banque affichee n'en recoit pas d'autre */
+static u32 *cap_out;
+static int cap_bank = -1, cap_w, cap_h;
+
 static void engine_output(const Eng *e, int index, int k, int w, int h, int margin, u32 *out, const u32 *color3d) {
+    if (nds_capture_3d && e->main) {
+        u32 dispcnt = *(const u32 *)e->io;
+        Eng probe = *e;
+        probe.dispcnt = dispcnt;
+        int shown = ((dispcnt >> 16) & 3) == 2;
+        if (shown && !capture_shown(&probe) && cap_bank == (int)((dispcnt >> 18) & 3) && cap_w == w && cap_h == h) {
+            for (int y = 0; y < h; y++) nds_copy(out + y * FRAME_STRIDE, cap_out + y * w, w * 4);
+            return;
+        }
+    }
     int with3d = render_engine(e, raw[index]);
     /* affinage : deux fois tant que c'est utile ; refait seulement si l'ecran a change */
     int f = k >= 3 ? 4 : k >= 2 ? 2 : 1;
@@ -636,6 +670,17 @@ static void engine_output(const Eng *e, int index, int k, int w, int h, int marg
     if (bright > 16) bright = 16;
     Compose c = {fine, f, k, w, h, margin, with3d, color3d, out, mb >> 14, bright};
     gfx_parallel(compose_band, &c);
+    if (nds_capture_3d && e->main) {
+        u32 dispcnt = *(const u32 *)e->io;
+        Eng probe = *e;
+        probe.dispcnt = dispcnt;
+        if (((dispcnt >> 16) & 3) == 2 && capture_shown(&probe)) {
+            if (!cap_out) cap_out = os_mem_alloc(0, FRAME_STRIDE * 1152 * 4); /* present.c : MAX_W x MAX_H */
+            cap_w = w, cap_h = h;
+            for (int y = 0; y < h; y++) nds_copy(cap_out + y * w, out + y * FRAME_STRIDE, w * 4);
+            cap_bank = (int)((dispcnt >> 18) & 3);
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ boucle du fil de rendu */
@@ -691,9 +736,13 @@ void gfx_render(void) {
         if (!nds_fixed_clock) os_thread_start(render_thread, 0, 0x40000);
     }
     gx_begin_frame();
-    if (nds_fixed_clock) { snapshot_take(); render_once(); return; } /* chaque image, dans l'ordre */
-    if (worker_busy) return; /* le dessin precedent n'est pas fini : cette image n'est pas dessinee, le jeu continue */
+    /* nds_capture_3d : la capture finit a l'image, comme sur la console (bit 31 de DISPCAPCNT) ; la photo la garde ci-dessous */
+    int cap_done = nds_capture_3d && (REG32(IO + 0x64) >> 31);
+    if (nds_fixed_clock) { snapshot_take(); if (cap_done) REG32(IO + 0x64) &= 0x7FFFFFFFu; render_once(); return; } /* chaque image, dans l'ordre */
+    /* le dessin precedent n'est pas fini : cette image n'est pas dessinee, le jeu continue */
+    if (worker_busy) { if (cap_done) REG32(IO + 0x64) &= 0x7FFFFFFFu; return; }
     worker_busy = 1;
     snapshot_take();
+    if (cap_done) REG32(IO + 0x64) &= 0x7FFFFFFFu;
     os_event_set(worker_event);
 }

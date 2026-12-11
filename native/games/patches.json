@@ -567,6 +567,13 @@
   "data": {
    "OSi_ThreadInfo": "0x020c2c14",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x0200bdec": "nds_hook_spin"
   }
  },
  "AWRP": {
@@ -612,6 +619,14 @@
   "data": {
    "OSi_ThreadInfo": "0x022d7f70",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02118bec": "nds_hook_spin"
   }
  },
  "CEPP": {
@@ -641,6 +656,14 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0210f468": "nds_hook_spin"
   }
  },
  "CD5E": {
@@ -671,7 +694,11 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027c0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "YBUE": {
   "arm_stack": true,
@@ -699,6 +726,7 @@
    "0x0200ed3c": "TP_WaitCalibratedResult",
    "0x0200ed58": "TP_RequestAutoSamplingStartAsync",
    "0x0200ee58": "TP_RequestAutoSamplingStopAsync",
+   "0x0200eef0": "hle_tp_latest_index",
    "0x0200f0ec": "TP_GetCalibratedPoint",
    "0x0200f210": "TP_WaitBusy",
    "0x0200f75c": "PM_SetBackLightAsync",
@@ -741,7 +769,36 @@
   "data": {
    "OSi_ThreadInfo": "0x021019a4",
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0202c178": "nds_hook_spin"
+  },
+  "gates": {
+   "0x02211c4c": "nds_gate_skip",
+   "0x02211d64": "nds_gate_skip",
+   "0x02211e7c": "nds_gate_skip",
+   "0x022120f4": "nds_gate_skip",
+   "0x022121fc": "nds_gate_skip",
+   "0x02212304": "nds_gate_skip",
+   "0x022123ec": "nds_gate_skip",
+   "0x022124d4": "nds_gate_skip",
+   "0x022125bc": "nds_gate_skip",
+   "0x022126a4": "nds_gate_skip",
+   "0x0221276c": "nds_gate_skip",
+   "0x02212834": "nds_gate_skip",
+   "0x022128f4": "nds_gate_skip",
+   "0x022129b4": "nds_gate_skip",
+   "0x02212a8c": "nds_gate_skip",
+   "ov015:0x02212050": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   15
+  ]
  },
  "YBUD": {
   "arm_stack": true,
@@ -769,6 +826,7 @@
    "0x0200ed3c": "TP_WaitCalibratedResult",
    "0x0200ed58": "TP_RequestAutoSamplingStartAsync",
    "0x0200ee58": "TP_RequestAutoSamplingStopAsync",
+   "0x0200eef0": "hle_tp_latest_index",
    "0x0200f0ec": "TP_GetCalibratedPoint",
    "0x0200f210": "TP_WaitBusy",
    "0x0200fed4": "PM_SetLCDPower",
@@ -805,7 +863,66 @@
   "data": {
    "OSi_ThreadInfo": "0x021019a4",
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0202c178": "nds_hook_spin"
+  },
+  "gates": {
+   "0x02211d60": "nds_gate_skip",
+   "0x02211e00": "nds_gate_skip",
+   "0x02211ea0": "nds_gate_skip",
+   "0x02211f40": "nds_gate_skip",
+   "0x02211fd0": "nds_gate_skip",
+   "0x02212060": "nds_gate_skip",
+   "0x0221209c": "nds_gate_skip",
+   "0x022120d8": "nds_gate_skip",
+   "0x02212114": "nds_gate_skip",
+   "0x02212150": "nds_gate_skip",
+   "0x02212210": "nds_gate_skip",
+   "0x0221232c": "nds_gate_skip",
+   "0x02212448": "nds_gate_skip",
+   "0x02212564": "nds_gate_skip",
+   "0x02212680": "nds_gate_skip",
+   "0x022126bc": "nds_gate_skip",
+   "0x022126f8": "nds_gate_skip",
+   "0x02212734": "nds_gate_skip",
+   "0x02212908": "nds_gate_skip",
+   "0x02212990": "nds_gate_skip",
+   "0x02212a20": "nds_gate_skip",
+   "0x02212a9c": "nds_gate_skip",
+   "0x02212b4c": "nds_gate_skip",
+   "0x02212bfc": "nds_gate_skip",
+   "0x02212c38": "nds_gate_skip",
+   "0x02212c74": "nds_gate_skip",
+   "0x02212dc4": "nds_gate_skip",
+   "0x02212e58": "nds_gate_skip",
+   "0x02212e94": "nds_gate_skip",
+   "0x02212ed0": "nds_gate_skip",
+   "0x02212fe8": "nds_gate_skip",
+   "0x02213100": "nds_gate_skip",
+   "0x0221313c": "nds_gate_skip",
+   "0x02213184": "nds_gate_skip",
+   "0x02213190": "nds_gate_skip",
+   "0x022131cc": "nds_gate_skip",
+   "0x0221325c": "nds_gate_skip",
+   "0x022132e8": "nds_gate_skip",
+   "0x02213340": "nds_gate_skip",
+   "0x02213378": "nds_gate_skip",
+   "0x02213490": "nds_gate_skip",
+   "0x02213618": "nds_gate_skip",
+   "0x02213670": "nds_gate_skip",
+   "ov015:0x02211cc0": "nds_gate_skip",
+   "ov015:0x0221218c": "nds_gate_skip",
+   "ov015:0x02213178": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   15
+  ]
  },
  "YYBP": {
   "arm_stack": true,
@@ -831,6 +948,7 @@
    "0x0203ebe4": "TP_Init",
    "0x0203ec5c": "TP_GetUserInfo",
    "0x0203ee18": "TP_RequestSamplingAsync",
+   "0x0203eeac": "TP_WaitRawResult",
    "0x0203ef48": "TP_WaitCalibratedResult",
    "0x0203f150": "TP_GetCalibratedPoint",
    "0x0203f274": "TP_WaitBusy",
@@ -853,6 +971,14 @@
   "data": {
    "OSi_ThreadInfo": "0x0215dae0",
    "OSi_IrqThreadQueue": "0x027e0364"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0202abbc": "nds_hook_spin"
   }
  },
  "ACVE": {
@@ -893,6 +1019,15 @@
   "data": {
    "OSi_ThreadInfo": "0x0219a8c0",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02067c98": "nds_hook_spin",
+   "0x02053f38": "nds_hook_spin"
   }
  },
  "YR9E": {
@@ -918,6 +1053,7 @@
    "0x0200ccb0": "TP_Init",
    "0x0200cd28": "TP_GetUserInfo",
    "0x0200cee4": "TP_RequestSamplingAsync",
+   "0x0200cf78": "TP_WaitRawResult",
    "0x0200cfc8": "TP_RequestAutoSamplingStartAsync",
    "0x0200d0c8": "TP_RequestAutoSamplingStopAsync",
    "0x0200d160": "hle_tp_latest_index",
@@ -946,6 +1082,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020f6c08",
    "OSi_IrqThreadQueue": "0x027e1040"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02093600": "nds_hook_spin"
   }
  },
  "ACBE": {
@@ -971,6 +1115,7 @@
    "0x020a23d8": "FSi_ReadRomCallback",
    "0x020a39a8": "TP_WaitBusy",
    "0x020a39c0": "TP_GetCalibratedPoint",
+   "0x020a3d60": "hle_tp_latest_index",
    "0x020a3d70": "TP_RequestAutoSamplingStopAsync",
    "0x020a3e14": "TP_RequestAutoSamplingStartAsync",
    "0x020a3f28": "TP_WaitCalibratedResult",
@@ -995,6 +1140,14 @@
   "data": {
    "OSi_ThreadInfo": "0x021c9e6c",
    "OSi_IrqThreadQueue": "0x027c15e0"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02090140": "nds_hook_spin"
   }
  },
  "ASEE": {
@@ -1036,6 +1189,15 @@
   "data": {
    "OSi_ThreadInfo": "0x0211b028",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0205e454": "nds_hook_spin",
+   "0x0206e924": "nds_hook_spin"
   }
  },
  "ATDE": {
@@ -1068,7 +1230,11 @@
   "data": {
    "OSi_ThreadInfo": "0x022649f8",
    "OSi_IrqThreadQueue": "0x027e01d0"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "AL5E": {
   "arm_stack": true,
@@ -1093,7 +1259,9 @@
    "0x0200f624": "FSi_ReadRomCallback",
    "0x02010614": "TP_WaitBusy",
    "0x0201062c": "TP_GetCalibratedPoint",
+   "0x020109cc": "hle_tp_latest_index",
    "0x020109dc": "TP_RequestAutoSamplingStartAsync",
+   "0x02010af0": "TP_WaitCalibratedResult",
    "0x02010b70": "TP_RequestSamplingAsync",
    "0x02010d58": "TP_GetUserInfo",
    "0x02010e04": "TP_Init",
@@ -1116,7 +1284,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020f44dc",
    "OSi_IrqThreadQueue": "0x027e1040"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "BQ8E": {
   "arm_stack": true,
@@ -1145,6 +1317,7 @@
    "0x02018540": "OS_SaveContext",
    "0x0201858c": "OS_LoadContext",
    "0x0201e494": "RTC_GetTime",
+   "0x02020044": "TP_GetLatestRawPointInAuto",
    "0x020204bc": "TP_WaitBusy",
    "0x02020ebc": "PM_SetBackLightAsync",
    "0x02020f44": "PM_SetBackLight",
@@ -1154,7 +1327,64 @@
   "data": {
    "OSi_ThreadInfo": "0x020940c4",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02056d50": "nds_hook_spin"
+  },
+  "gates": {
+   "0x020cb0a0": "nds_gate_skip",
+   "0x020cb140": "nds_gate_skip",
+   "0x020cb1e0": "nds_gate_skip",
+   "0x020cb280": "nds_gate_skip",
+   "0x020cb310": "nds_gate_skip",
+   "0x020cb3a0": "nds_gate_skip",
+   "0x020cb3dc": "nds_gate_skip",
+   "0x020cb418": "nds_gate_skip",
+   "0x020cb454": "nds_gate_skip",
+   "0x020cb490": "nds_gate_skip",
+   "0x020cb4cc": "nds_gate_skip",
+   "0x020cb550": "nds_gate_skip",
+   "0x020cb66c": "nds_gate_skip",
+   "0x020cb8a4": "nds_gate_skip",
+   "0x020cb9fc": "nds_gate_skip",
+   "0x020cba38": "nds_gate_skip",
+   "0x020cba74": "nds_gate_skip",
+   "0x020cbc50": "nds_gate_skip",
+   "0x020cbd10": "nds_gate_skip",
+   "0x020cbde8": "nds_gate_skip",
+   "0x020cbe64": "nds_gate_skip",
+   "0x020cbf14": "nds_gate_skip",
+   "0x020cbfc4": "nds_gate_skip",
+   "0x020cc000": "nds_gate_skip",
+   "0x020cc03c": "nds_gate_skip",
+   "0x020cc0d0": "nds_gate_skip",
+   "0x020cc10c": "nds_gate_skip",
+   "0x020cc34c": "nds_gate_skip",
+   "0x020cc58c": "nds_gate_skip",
+   "0x020cc5c8": "nds_gate_skip",
+   "0x020cc604": "nds_gate_skip",
+   "0x020cc610": "nds_gate_skip",
+   "0x020cc61c": "nds_gate_skip",
+   "0x020cc658": "nds_gate_skip",
+   "0x020cc6e0": "nds_gate_skip",
+   "0x020cc76c": "nds_gate_skip",
+   "0x020cc7c4": "nds_gate_skip",
+   "0x020cc7fc": "nds_gate_skip",
+   "0x020cc914": "nds_gate_skip",
+   "0x020cca9c": "nds_gate_skip",
+   "0x020ccaf4": "nds_gate_skip",
+   "ov000:0x020cb000": "nds_gate_skip",
+   "ov000:0x020cb788": "nds_gate_skip",
+   "ov000:0x020cb9c0": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   0
+  ]
  },
  "CIEE": {
   "arm_stack": true,
@@ -1180,7 +1410,11 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "CDGE": {
   "arm_stack": true,
@@ -1227,6 +1461,13 @@
   "data": {
    "OSi_ThreadInfo": "0x020e805c",
    "OSi_IrqThreadQueue": "0x027e0424"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x0209407c": "nds_hook_spin"
   }
  },
  "ANDP": {
@@ -1234,7 +1475,10 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1",
+   "nds_irq_mode": "1"
   },
   "names": {
    "0x02000082": "Div",
@@ -1250,6 +1494,7 @@
    "0x02005a64": "OS_InitContext",
    "0x02005ac8": "OS_SaveContext",
    "0x02005b14": "OS_LoadContext",
+   "0x02006ef4": "OS_GetProcMode",
    "0x0200b1f8": "FSi_ReadRomCallback",
    "0x0200b344": "TP_WaitBusy",
    "0x0200b6cc": "TP_RequestSetStabilityAsync",
@@ -1274,6 +1519,12 @@
   "data": {
    "OSi_ThreadInfo": "0x020d6230",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "hooks": {
+   "0x0200ceac": "nds_hook_spin",
+   "0x02095f98": "nds_hook_spin",
+   "0x02054a04": "nds_hook_spin",
+   "0x0205428c": "nds_hook_spin"
   }
  },
  "CDZP": {
@@ -1301,6 +1552,7 @@
    "0x020bdda8": "TP_Init",
    "0x020bde20": "TP_GetUserInfo",
    "0x020bdfdc": "TP_RequestSamplingAsync",
+   "0x020be070": "TP_WaitRawResult",
    "0x020be2ac": "TP_GetCalibratedPoint",
    "0x020be3d0": "TP_WaitBusy",
    "0x020be8a4": "PM_SetBackLightAsync",
@@ -1337,6 +1589,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0216cec4",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "BRPP": {
@@ -1388,6 +1643,9 @@
   "data": {
    "OSi_ThreadInfo": "0x020d8624",
    "OSi_IrqThreadQueue": "0x027e01a8"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "AE4J": {
@@ -1413,6 +1671,7 @@
    "0x020c42fc": "TP_WaitBusy",
    "0x020c4314": "TP_GetCalibratedPoint",
    "0x020c46b4": "TP_RequestSetStabilityAsync",
+   "0x020c4770": "TP_WaitCalibratedResult",
    "0x020c47f0": "TP_RequestSamplingAsync",
    "0x020c49d8": "TP_GetUserInfo",
    "0x020c4a84": "TP_Init",
@@ -1435,6 +1694,15 @@
   "data": {
    "OSi_ThreadInfo": "0x0212d834",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x020aebe8": "nds_hook_spin",
+   "0x020c58d0": "nds_hook_spin"
   }
  },
  "TFTJ": {
@@ -1476,7 +1744,55 @@
   "data": {
    "OSi_ThreadInfo": "0x0214dad4",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02034f90": "nds_hook_spin"
+  },
+  "gates": {
+   "0x02150f40": "nds_gate_skip",
+   "0x0215105c": "nds_gate_skip",
+   "0x02151178": "nds_gate_skip",
+   "0x02151294": "nds_gate_skip",
+   "0x021513b0": "nds_gate_skip",
+   "0x021513ec": "nds_gate_skip",
+   "0x02151428": "nds_gate_skip",
+   "0x02151464": "nds_gate_skip",
+   "0x02151510": "nds_gate_skip",
+   "0x0215159c": "nds_gate_skip",
+   "0x021515f4": "nds_gate_skip",
+   "0x02151718": "nds_gate_skip",
+   "0x021518bc": "nds_gate_skip",
+   "0x02151934": "nds_gate_skip",
+   "0x021519f0": "nds_gate_skip",
+   "0x02151b8c": "nds_gate_skip",
+   "0x02151d28": "nds_gate_skip",
+   "0x02151ec4": "nds_gate_skip",
+   "0x02152060": "nds_gate_skip",
+   "0x0215209c": "nds_gate_skip",
+   "0x021520d8": "nds_gate_skip",
+   "0x02152114": "nds_gate_skip",
+   "0x02152150": "nds_gate_skip",
+   "0x02152278": "nds_gate_skip",
+   "0x02152348": "nds_gate_skip",
+   "0x02152430": "nds_gate_skip",
+   "0x021524cc": "nds_gate_skip",
+   "0x0215258c": "nds_gate_skip",
+   "0x02152670": "nds_gate_skip",
+   "0x02152704": "nds_gate_skip",
+   "0x02152a34": "nds_gate_skip",
+   "0x02152d64": "nds_gate_skip",
+   "0x02152da0": "nds_gate_skip",
+   "0x02152ddc": "nds_gate_skip",
+   "0x02152e18": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   0
+  ]
  },
  "BH6J": {
   "arm_stack": true,
@@ -1518,7 +1834,66 @@
   "data": {
    "OSi_ThreadInfo": "0x0215a1a8",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0202fc60": "nds_hook_spin"
+  },
+  "gates": {
+   "0x0215d620": "nds_gate_skip",
+   "0x0215d6c0": "nds_gate_skip",
+   "0x0215d760": "nds_gate_skip",
+   "0x0215d800": "nds_gate_skip",
+   "0x0215d8a0": "nds_gate_skip",
+   "0x0215d930": "nds_gate_skip",
+   "0x0215d9c0": "nds_gate_skip",
+   "0x0215d9fc": "nds_gate_skip",
+   "0x0215da38": "nds_gate_skip",
+   "0x0215da74": "nds_gate_skip",
+   "0x0215dab0": "nds_gate_skip",
+   "0x0215daec": "nds_gate_skip",
+   "0x0215db70": "nds_gate_skip",
+   "0x0215dc8c": "nds_gate_skip",
+   "0x0215dda8": "nds_gate_skip",
+   "0x0215dec4": "nds_gate_skip",
+   "0x0215dfe0": "nds_gate_skip",
+   "0x0215e01c": "nds_gate_skip",
+   "0x0215e058": "nds_gate_skip",
+   "0x0215e094": "nds_gate_skip",
+   "0x0215e268": "nds_gate_skip",
+   "0x0215e2f0": "nds_gate_skip",
+   "0x0215e380": "nds_gate_skip",
+   "0x0215e3fc": "nds_gate_skip",
+   "0x0215e4ac": "nds_gate_skip",
+   "0x0215e55c": "nds_gate_skip",
+   "0x0215e598": "nds_gate_skip",
+   "0x0215e5d4": "nds_gate_skip",
+   "0x0215e724": "nds_gate_skip",
+   "0x0215e7b8": "nds_gate_skip",
+   "0x0215e7f4": "nds_gate_skip",
+   "0x0215e830": "nds_gate_skip",
+   "0x0215e948": "nds_gate_skip",
+   "0x0215ea60": "nds_gate_skip",
+   "0x0215ea9c": "nds_gate_skip",
+   "0x0215ead8": "nds_gate_skip",
+   "0x0215eae4": "nds_gate_skip",
+   "0x0215eaf0": "nds_gate_skip",
+   "0x0215eb2c": "nds_gate_skip",
+   "0x0215ebbc": "nds_gate_skip",
+   "0x0215ec48": "nds_gate_skip",
+   "0x0215eca0": "nds_gate_skip",
+   "0x0215ecd8": "nds_gate_skip",
+   "0x0215edf0": "nds_gate_skip",
+   "0x0215ef78": "nds_gate_skip",
+   "0x0215efd0": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   0
+  ]
  },
  "BFZE": {
   "arm_stack": true,
@@ -1564,6 +1939,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0207f5b4",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "AHPP": {
@@ -1594,6 +1972,14 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x02010d30": "nds_hook_spin",
+   "0x0200b354": "nds_hook_spin"
   }
  },
  "AHEE": {
@@ -1673,7 +2059,11 @@
   "data": {
    "OSi_ThreadInfo": "0x02038660",
    "OSi_IrqThreadQueue": "0x027e1040"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "CHIJ": {
   "arm_stack": true,
@@ -1699,6 +2089,7 @@
    "0x02009df8": "TP_Init",
    "0x02009e70": "TP_GetUserInfo",
    "0x0200a02c": "TP_RequestSamplingAsync",
+   "0x0200a0c0": "TP_WaitRawResult",
    "0x0200a2fc": "TP_GetCalibratedPoint",
    "0x0200a420": "TP_WaitBusy",
    "0x0200a928": "PM_SetBackLightAsync",
@@ -1722,6 +2113,9 @@
   "data": {
    "OSi_ThreadInfo": "0x020fc124",
    "OSi_IrqThreadQueue": "0x027e00c0"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "BHDP": {
@@ -1751,6 +2145,13 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x02fe0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x02030680": "nds_hook_spin"
   }
  },
  "B2IE": {
@@ -1780,6 +2181,14 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x02fe0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02032e60": "nds_hook_spin"
   }
  },
  "AZEP": {
@@ -1829,6 +2238,14 @@
   "data": {
    "OSi_ThreadInfo": "0x027e02a0",
    "OSi_IrqThreadQueue": "0x027e0220"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x01ffa934": "nds_hook_spin"
   }
  },
  "BLIJ": {
@@ -1855,6 +2272,7 @@
    "0x02022f4c": "TP_Init",
    "0x02022fc4": "TP_GetUserInfo",
    "0x02023180": "TP_RequestSamplingAsync",
+   "0x02023214": "TP_WaitRawResult",
    "0x020232b0": "TP_WaitCalibratedResult",
    "0x020232cc": "TP_RequestSetStabilityAsync",
    "0x02023554": "TP_GetCalibratedPoint",
@@ -1892,6 +2310,14 @@
   "data": {
    "OSi_ThreadInfo": "0x0212cbc4",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02013ec4": "nds_hook_spin"
   }
  },
  "YL2P": {
@@ -1917,6 +2343,7 @@
    "0x0200c5e0": "TP_Init",
    "0x0200c658": "TP_GetUserInfo",
    "0x0200c814": "TP_RequestSamplingAsync",
+   "0x0200c8a8": "TP_WaitRawResult",
    "0x0200c8f8": "TP_RequestAutoSamplingStartAsync",
    "0x0200c9f8": "TP_RequestAutoSamplingStopAsync",
    "0x0200ca90": "hle_tp_latest_index",
@@ -1963,7 +2390,11 @@
   "data": {
    "OSi_ThreadInfo": "0x02147904",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "AMGP": {
   "arm_stack": true,
@@ -2004,6 +2435,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020db7b4",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x020560a4": "nds_hook_spin",
+   "0x02069134": "nds_hook_spin"
   }
  },
  "ARMP": {
@@ -2032,6 +2471,7 @@
    "0x020406a4": "TP_GetCalibratedPoint",
    "0x02040a54": "TP_RequestAutoSamplingStopAsync",
    "0x02040af8": "TP_RequestAutoSamplingStartAsync",
+   "0x02040c0c": "TP_WaitCalibratedResult",
    "0x02040c8c": "TP_RequestSamplingAsync",
    "0x02040e74": "TP_GetUserInfo",
    "0x02040f20": "TP_Init",
@@ -2052,6 +2492,14 @@
   "data": {
    "OSi_ThreadInfo": "0x02062d14",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02041d44": "nds_hook_spin"
   }
  },
  "AQIE": {
@@ -2115,6 +2563,14 @@
   "data": {
    "OSi_ThreadInfo": "0x02106b6c",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0202a540": "nds_hook_spin"
   }
  },
  "YMYE": {
@@ -2161,6 +2617,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0217fe2c",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "AUGE": {
@@ -2201,6 +2660,13 @@
   "data": {
    "OSi_ThreadInfo": "0x0217ad70",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x02060174": "nds_hook_spin"
   }
  },
  "VPEV": {
@@ -2239,6 +2705,13 @@
   "data": {
    "OSi_ThreadInfo": "0x02193600",
    "OSi_IrqThreadQueue": "0x02fe0d28"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x02042920": "nds_hook_spin"
   }
  },
  "BWBX": {
@@ -2281,7 +2754,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020fe504",
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "BWBY": {
   "arm_stack": true,
@@ -2323,7 +2800,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020fe524",
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "BWBE": {
   "arm_stack": true,
@@ -2365,7 +2846,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020fd3c4",
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "APHP": {
   "arm_stack": true,
@@ -2412,6 +2897,14 @@
   "data": {
    "OSi_ThreadInfo": "0x021353a0",
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0207df9c": "nds_hook_spin"
   }
  },
  "YFTP": {
@@ -2438,8 +2931,10 @@
    "0x02072fa8": "FSi_ReadRomCallback",
    "0x020745c0": "TP_WaitBusy",
    "0x020745d8": "TP_GetCalibratedPoint",
+   "0x02074978": "hle_tp_latest_index",
    "0x02074988": "TP_RequestAutoSamplingStopAsync",
    "0x02074a2c": "TP_RequestAutoSamplingStartAsync",
+   "0x02074b40": "TP_WaitCalibratedResult",
    "0x02074bc0": "TP_RequestSamplingAsync",
    "0x02074da8": "TP_GetUserInfo",
    "0x02074e54": "TP_Init",
@@ -2465,7 +2960,11 @@
   "data": {
    "OSi_ThreadInfo": "0x022b836c",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "ARGE": {
   "arm_stack": true,
@@ -2513,6 +3012,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020f699c",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x020ceb7c": "nds_hook_spin"
   }
  },
  "IPGF": {
@@ -2537,8 +3044,11 @@
    "0x020d9ef0": "TP_Init",
    "0x020d9f68": "TP_GetUserInfo",
    "0x020da124": "TP_RequestSamplingAsync",
+   "0x020da1b8": "TP_WaitRawResult",
    "0x020da208": "TP_RequestAutoSamplingStartAsync",
    "0x020da308": "TP_RequestAutoSamplingStopAsync",
+   "0x020da3a0": "TP_GetLatestRawPointInAuto",
+   "0x020da4e4": "hle_tp_latest_index",
    "0x020da6e0": "TP_GetCalibratedPoint",
    "0x020da804": "TP_WaitBusy",
    "0x020db1e0": "PM_SetBackLightAsync",
@@ -2584,7 +3094,62 @@
   "data": {
    "OSi_ThreadInfo": "0x021e16c0",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x020c2450": "nds_hook_spin"
+  },
+  "gates": {
+   "0x0225f0f0": "nds_gate_skip",
+   "0x0225f1a8": "nds_gate_skip",
+   "0x0225f260": "nds_gate_skip",
+   "0x0225f2f8": "nds_gate_skip",
+   "0x0225f480": "nds_gate_skip",
+   "0x0225f4f8": "nds_gate_skip",
+   "0x0225f570": "nds_gate_skip",
+   "0x0225f5e8": "nds_gate_skip",
+   "0x0225f970": "nds_gate_skip",
+   "0x0225fa84": "nds_gate_skip",
+   "0x0225fafc": "nds_gate_skip",
+   "0x0225fb74": "nds_gate_skip",
+   "0x0225fbec": "nds_gate_skip",
+   "0x0225fe08": "nds_gate_skip",
+   "0x0225fe90": "nds_gate_skip",
+   "0x0225ff48": "nds_gate_skip",
+   "0x0225fff8": "nds_gate_skip",
+   "0x022600a8": "nds_gate_skip",
+   "0x02260120": "nds_gate_skip",
+   "0x02260198": "nds_gate_skip",
+   "0x0226031c": "nds_gate_skip",
+   "0x02260374": "nds_gate_skip",
+   "0x022603ec": "nds_gate_skip",
+   "0x02260464": "nds_gate_skip",
+   "0x02260528": "nds_gate_skip",
+   "0x022605ec": "nds_gate_skip",
+   "0x02260664": "nds_gate_skip",
+   "0x02260724": "nds_gate_skip",
+   "0x02260798": "nds_gate_skip",
+   "0x02260808": "nds_gate_skip",
+   "0x02260910": "nds_gate_skip",
+   "0x02260a1c": "nds_gate_skip",
+   "0x02260a74": "nds_gate_skip",
+   "ov123:0x0225ef80": "nds_gate_skip",
+   "ov123:0x0225f038": "nds_gate_skip",
+   "ov123:0x0225f390": "nds_gate_skip",
+   "ov123:0x0225f408": "nds_gate_skip",
+   "ov123:0x0225f6ac": "nds_gate_skip",
+   "ov123:0x0225f784": "nds_gate_skip",
+   "ov123:0x0225f898": "nds_gate_skip",
+   "ov123:0x022607e4": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   123
+  ],
+  "ov_missing_calls": true
  },
  "CPUF": {
   "arm_stack": true,
@@ -2609,8 +3174,11 @@
    "0x020c9d9c": "TP_Init",
    "0x020c9e14": "TP_GetUserInfo",
    "0x020c9fd0": "TP_RequestSamplingAsync",
+   "0x020ca064": "TP_WaitRawResult",
    "0x020ca0b4": "TP_RequestAutoSamplingStartAsync",
    "0x020ca1b4": "TP_RequestAutoSamplingStopAsync",
+   "0x020ca24c": "TP_GetLatestRawPointInAuto",
+   "0x020ca390": "hle_tp_latest_index",
    "0x020ca58c": "TP_GetCalibratedPoint",
    "0x020ca6b0": "TP_WaitBusy",
    "0x020cb16c": "PM_SetBackLightAsync",
@@ -2656,6 +3224,14 @@
   "data": {
    "OSi_ThreadInfo": "0x021cce60",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x020b2728": "nds_hook_spin"
   }
  },
  "YPPJ": {
@@ -2725,6 +3301,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0208e0e4",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "BLFP": {
@@ -2748,6 +3327,7 @@
    "0x02015720": "OS_LoadContext",
    "0x02017d50": "RTC_GetDateTime",
    "0x02019aa8": "TP_RequestSamplingAsync",
+   "0x02019b44": "TP_WaitRawResult",
    "0x02019ca0": "TP_RequestAutoSamplingStopAsync",
    "0x02019d40": "hle_tp_latest_index",
    "0x0201a058": "TP_WaitBusy",
@@ -2767,14 +3347,61 @@
   "data": {
    "OSi_ThreadInfo": "0x020349c4",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi",
+  "gates": {
+   "0x020506dc": "nds_gate_skip",
+   "0x020507f8": "nds_gate_skip",
+   "0x02050914": "nds_gate_skip",
+   "0x02050a30": "nds_gate_skip",
+   "0x02050ab8": "nds_gate_skip",
+   "0x02050b40": "nds_gate_skip",
+   "0x02050c84": "nds_gate_skip",
+   "0x02050cc0": "nds_gate_skip",
+   "0x02050d4c": "nds_gate_skip",
+   "0x02050da4": "nds_gate_skip",
+   "0x02050eec": "nds_gate_skip",
+   "0x020510a0": "nds_gate_skip",
+   "0x02051118": "nds_gate_skip",
+   "0x020511dc": "nds_gate_skip",
+   "0x0205137c": "nds_gate_skip",
+   "0x0205151c": "nds_gate_skip",
+   "0x020516bc": "nds_gate_skip",
+   "0x0205185c": "nds_gate_skip",
+   "0x020518e4": "nds_gate_skip",
+   "0x0205196c": "nds_gate_skip",
+   "0x020519f4": "nds_gate_skip",
+   "0x02051a7c": "nds_gate_skip",
+   "0x02051ba4": "nds_gate_skip",
+   "0x02051c68": "nds_gate_skip",
+   "0x02051de4": "nds_gate_skip",
+   "0x02051ea4": "nds_gate_skip",
+   "0x02051f88": "nds_gate_skip",
+   "0x0205201c": "nds_gate_skip",
+   "0x02052568": "nds_gate_skip",
+   "0x02052ab4": "nds_gate_skip",
+   "0x02052b3c": "nds_gate_skip",
+   "0x02052bc4": "nds_gate_skip",
+   "0x02052c4c": "nds_gate_skip",
+   "ov003:0x020505c0": "nds_gate_skip",
+   "ov003:0x02050bc8": "nds_gate_skip",
+   "ov003:0x02051d48": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   3
+  ]
  },
  "ARYP": {
   "arm_stack": true,
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x02000074": "WaitByLoop",
@@ -2810,6 +3437,9 @@
   "data": {
    "OSi_ThreadInfo": "0x020e26a0",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "hooks": {
+   "0x020a99e8": "nds_hook_spin"
   }
  },
  "YRRE": {
@@ -2830,14 +3460,20 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "ABHE": {
   "arm_stack": true,
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x02000072": "Sqrt",
@@ -2857,6 +3493,7 @@
    "0x02109b04": "FSi_ReadRomCallback",
    "0x02109c40": "TP_WaitBusy",
    "0x02109c58": "TP_GetCalibratedPoint",
+   "0x02109ff8": "TP_WaitCalibratedResult",
    "0x0210a078": "TP_RequestSamplingAsync",
    "0x0210a260": "TP_GetUserInfo",
    "0x0210a30c": "TP_Init",
@@ -2879,6 +3516,10 @@
   "data": {
    "OSi_ThreadInfo": "0x02158894",
    "OSi_IrqThreadQueue": "0x027e0244"
+  },
+  "hooks": {
+   "0x0210b868": "nds_hook_spin",
+   "0x020f7cec": "nds_hook_spin"
   }
  },
  "BZ3J": {
@@ -2909,6 +3550,39 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x020206d4": "nds_hook_spin"
+  },
+  "gates": {
+   "0x02166fe8": "nds_gate_skip",
+   "0x02167040": "nds_gate_skip",
+   "0x0216707c": "nds_gate_skip",
+   "0x021671a4": "nds_gate_skip",
+   "0x02167208": "nds_gate_skip",
+   "0x02167324": "nds_gate_skip",
+   "0x02167440": "nds_gate_skip",
+   "0x0216747c": "nds_gate_skip",
+   "0x0216759c": "nds_gate_skip",
+   "0x0216766c": "nds_gate_skip",
+   "0x02167748": "nds_gate_skip",
+   "0x021678ac": "nds_gate_skip",
+   "0x02167940": "nds_gate_skip",
+   "0x0216797c": "nds_gate_skip",
+   "0x02167cac": "nds_gate_skip",
+   "0x02167ce8": "nds_gate_skip",
+   "0x02167d8c": "nds_gate_skip",
+   "0x02167e18": "nds_gate_skip",
+   "0x02167e70": "nds_gate_skip",
+   "0x02167f94": "nds_gate_skip",
+   "0x02168138": "nds_gate_skip",
+   "0x021681b0": "nds_gate_skip",
+   "ov005:0x021677e4": "nds_gate_skip"
   }
  },
  "BSAJ": {
@@ -2960,6 +3634,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020a5ef4",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0201dc80": "nds_hook_spin"
   }
  },
  "AHEJ": {
@@ -2984,9 +3666,11 @@
    "0x02014ab0": "FSi_ReadRomCallback",
    "0x020160c0": "TP_WaitBusy",
    "0x020160d8": "TP_GetCalibratedPoint",
+   "0x02016478": "hle_tp_latest_index",
    "0x02016488": "TP_RequestSetStabilityAsync",
    "0x02016544": "TP_RequestAutoSamplingStopAsync",
    "0x020165e8": "TP_RequestAutoSamplingStartAsync",
+   "0x020166fc": "TP_WaitCalibratedResult",
    "0x0201677c": "TP_RequestSamplingAsync",
    "0x02016988": "TP_GetUserInfo",
    "0x02016a34": "TP_Init",
@@ -3011,7 +3695,11 @@
   "data": {
    "OSi_ThreadInfo": "0x0203a44c",
    "OSi_IrqThreadQueue": "0x027e1040"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "VSKV": {
   "arm_stack": true,
@@ -3039,6 +3727,14 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x02fe0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0203d2dc": "nds_hook_spin"
   }
  },
  "CM3P": {
@@ -3089,6 +3785,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0208e5ec",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "YC2P": {
@@ -3160,7 +3859,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020d0c64",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "YSZE": {
   "arm_stack": true,
@@ -3184,6 +3887,7 @@
    "0x020d1a58": "FSi_ReadRomCallback",
    "0x020d2aec": "TP_WaitBusy",
    "0x020d2b04": "TP_GetCalibratedPoint",
+   "0x020d2ea4": "hle_tp_latest_index",
    "0x020d2eb4": "TP_RequestAutoSamplingStopAsync",
    "0x020d2f58": "TP_RequestAutoSamplingStartAsync",
    "0x020d31b4": "TP_GetUserInfo",
@@ -3209,7 +3913,11 @@
   "data": {
    "OSi_ThreadInfo": "0x02153c08",
    "OSi_IrqThreadQueue": "0x027e1440"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "YS2E": {
   "arm_stack": true,
@@ -3237,6 +3945,7 @@
    "0x0207ceac": "RTC_Init",
    "0x0207e654": "TP_WaitBusy",
    "0x0207e66c": "TP_GetCalibratedPoint",
+   "0x0207ea0c": "TP_WaitCalibratedResult",
    "0x0207ea8c": "TP_RequestSamplingAsync",
    "0x0207ec74": "TP_GetUserInfo",
    "0x0207ed20": "TP_Init",
@@ -3255,6 +3964,9 @@
   "data": {
    "OSi_ThreadInfo": "0x020c5730",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "A4OP": {
@@ -3282,6 +3994,7 @@
    "0x020bd9fc": "RTC_Init",
    "0x020bef70": "TP_WaitBusy",
    "0x020bef88": "TP_GetCalibratedPoint",
+   "0x020bf328": "TP_WaitCalibratedResult",
    "0x020bf3a8": "TP_RequestSamplingAsync",
    "0x020bf590": "TP_GetUserInfo",
    "0x020bf63c": "TP_Init",
@@ -3299,6 +4012,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0213c7f0",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "AS2P": {
@@ -3306,7 +4022,9 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x020000e0": "CpuFastSet",
@@ -3336,6 +4054,9 @@
   "data": {
    "OSi_ThreadInfo": "0x02163e64",
    "OSi_IrqThreadQueue": "0x023c0000"
+  },
+  "hooks": {
+   "0x0205f804": "nds_hook_spin"
   }
  },
  "AS2E": {
@@ -3343,7 +4064,9 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x02000078": "VBlankIntrWait",
@@ -3373,6 +4096,9 @@
   "data": {
    "OSi_ThreadInfo": "0x021612e4",
    "OSi_IrqThreadQueue": "0x023c0000"
+  },
+  "hooks": {
+   "0x0205f538": "nds_hook_spin"
   }
  },
  "B3PP": {
@@ -3403,6 +4129,13 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x02fe0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x0202dcd0": "nds_hook_spin"
   }
  },
  "CS5X": {
@@ -3452,6 +4185,13 @@
   "data": {
    "OSi_ThreadInfo": "0x0214bf20",
    "OSi_IrqThreadQueue": "0x027e0ad4"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x01ffbf64": "nds_hook_spin"
   }
  },
  "YSPE": {
@@ -3505,6 +4245,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020f1974",
    "OSi_IrqThreadQueue": "0x027e0608"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x01ff9b54": "nds_hook_spin"
   }
  },
  "ASSE": {
@@ -3529,6 +4277,7 @@
    "0x020981fc": "WM_Enable",
    "0x02098300": "TP_WaitBusy",
    "0x02098318": "TP_GetCalibratedPoint",
+   "0x020986b8": "hle_tp_latest_index",
    "0x020986c8": "TP_RequestAutoSamplingStartAsync",
    "0x020987dc": "TP_WaitCalibratedResult",
    "0x02098834": "TP_RequestSamplingAsync",
@@ -3546,6 +4295,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020faf00",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x02088cf0": "nds_hook_spin",
+   "0x02099a2c": "nds_hook_spin"
   }
  },
  "ASTP": {
@@ -3553,7 +4310,9 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x02000146": "Div",
@@ -3577,6 +4336,7 @@
    "0x02049960": "TP_WaitBusy",
    "0x02049978": "TP_GetCalibratedPoint",
    "0x02049d18": "TP_RequestSetStabilityAsync",
+   "0x02049dd4": "TP_WaitCalibratedResult",
    "0x02049e54": "TP_RequestSamplingAsync",
    "0x02049ff8": "TP_GetUserInfo",
    "0x0204a084": "TP_Init",
@@ -3592,6 +4352,10 @@
   "data": {
    "OSi_ThreadInfo": "0x020afec4",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0204b180": "nds_hook_spin"
   }
  },
  "AWUP": {
@@ -3625,6 +4389,7 @@
    "0x0206c6c8": "TP_WaitBusy",
    "0x0206c6e0": "TP_GetCalibratedPoint",
    "0x0206ca80": "TP_RequestSetStabilityAsync",
+   "0x0206cb3c": "TP_WaitCalibratedResult",
    "0x0206cbbc": "TP_RequestSamplingAsync",
    "0x0206cda4": "TP_GetUserInfo",
    "0x0206ce50": "TP_Init",
@@ -3660,7 +4425,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020e632c",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "BW9E": {
   "arm_stack": true,
@@ -3687,6 +4456,13 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x02061f80": "nds_hook_spin"
   }
  },
  "AQMP": {
@@ -3711,6 +4487,7 @@
    "0x02021704": "FSi_ReadRomCallback",
    "0x0202186c": "TP_WaitBusy",
    "0x02021884": "TP_GetCalibratedPoint",
+   "0x02021c24": "hle_tp_latest_index",
    "0x02021c34": "TP_RequestAutoSamplingStartAsync",
    "0x02021e90": "TP_GetUserInfo",
    "0x02021f3c": "TP_Init",
@@ -3726,6 +4503,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0203dd68",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "ASMP": {
@@ -3733,7 +4513,9 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x01ffa9dc": "_ll_udiv",
@@ -3756,7 +4538,9 @@
    "0x0205db2c": "FSi_ReadRomCallback",
    "0x0205ea10": "TP_WaitBusy",
    "0x0205ea28": "TP_GetCalibratedPoint",
+   "0x0205edc8": "hle_tp_latest_index",
    "0x0205eeac": "TP_RequestAutoSamplingStartAsync",
+   "0x0205efc0": "TP_WaitCalibratedResult",
    "0x0205f040": "TP_RequestSamplingAsync",
    "0x0205f1e4": "TP_GetUserInfo",
    "0x0205f270": "TP_Init",
@@ -3769,6 +4553,10 @@
   "data": {
    "OSi_ThreadInfo": "0x020a6134",
    "OSi_IrqThreadQueue": "0x023c0000"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0205ff08": "nds_hook_spin"
   }
  },
  "ASPJ": {
@@ -3812,6 +4600,14 @@
   "data": {
    "OSi_ThreadInfo": "0x0215e29c",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0208b938": "nds_hook_spin"
   }
  },
  "AYTJ": {
@@ -3846,6 +4642,14 @@
   "data": {
    "OSi_ThreadInfo": "0x0211149c",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02052034": "nds_hook_spin"
   }
  },
  "AUZE": {
@@ -3870,6 +4674,7 @@
    "0x02008268": "FSi_ReadRomCallback",
    "0x020092e8": "TP_WaitBusy",
    "0x02009300": "TP_GetCalibratedPoint",
+   "0x020096a0": "TP_WaitCalibratedResult",
    "0x02009720": "TP_RequestSamplingAsync",
    "0x02009908": "TP_GetUserInfo",
    "0x020099b4": "TP_Init",
@@ -3893,7 +4698,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020922e0",
    "OSi_IrqThreadQueue": "0x027e1040"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "YTVE": {
   "arm_stack": true,
@@ -3919,8 +4728,10 @@
    "0x02025360": "RTC_Init",
    "0x02026790": "TP_WaitBusy",
    "0x020267a8": "TP_GetCalibratedPoint",
+   "0x02026b48": "hle_tp_latest_index",
    "0x02026b58": "TP_RequestAutoSamplingStopAsync",
    "0x02026bfc": "TP_RequestAutoSamplingStartAsync",
+   "0x02026d10": "TP_WaitCalibratedResult",
    "0x02026d90": "TP_RequestSamplingAsync",
    "0x02026f78": "TP_GetUserInfo",
    "0x02027024": "TP_Init",
@@ -3944,6 +4755,14 @@
   "data": {
    "OSi_ThreadInfo": "0x020ec380",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x02076408": "nds_hook_spin"
   }
  },
  "YYTP": {
@@ -3969,6 +4788,7 @@
    "0x0200ac60": "TP_Init",
    "0x0200acd8": "TP_GetUserInfo",
    "0x0200ae94": "TP_RequestSamplingAsync",
+   "0x0200af28": "TP_WaitRawResult",
    "0x0200b164": "TP_GetCalibratedPoint",
    "0x0200b288": "TP_WaitBusy",
    "0x0200b6d4": "PM_SetBackLightAsync",
@@ -3993,6 +4813,13 @@
   "data": {
    "OSi_ThreadInfo": "0x02081a8c",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x0206dcc0": "nds_hook_spin"
   }
  },
  "VT3V": {
@@ -4031,6 +4858,56 @@
   "data": {
    "OSi_ThreadInfo": "0x021aa9c4",
    "OSi_IrqThreadQueue": "0x02fe00a0"
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "gates": {
+   "0x021c3900": "nds_gate_skip",
+   "0x021c39a4": "nds_gate_skip",
+   "0x021c3a54": "nds_gate_skip",
+   "0x021c3af8": "nds_gate_skip",
+   "0x021c3ba8": "nds_gate_skip",
+   "0x021c3c3c": "nds_gate_skip",
+   "0x021c3cdc": "nds_gate_skip",
+   "0x021c3d54": "nds_gate_skip",
+   "0x021c3dcc": "nds_gate_skip",
+   "0x021c3e44": "nds_gate_skip",
+   "0x021c3ebc": "nds_gate_skip",
+   "0x021c3f34": "nds_gate_skip",
+   "0x021c3ff8": "nds_gate_skip",
+   "0x021c4114": "nds_gate_skip",
+   "0x021c4230": "nds_gate_skip",
+   "0x021c434c": "nds_gate_skip",
+   "0x021c4468": "nds_gate_skip",
+   "0x021c44e0": "nds_gate_skip",
+   "0x021c4558": "nds_gate_skip",
+   "0x021c45d0": "nds_gate_skip",
+   "0x021c47cc": "nds_gate_skip",
+   "0x021c4854": "nds_gate_skip",
+   "0x021c490c": "nds_gate_skip",
+   "0x021c49b0": "nds_gate_skip",
+   "0x021c4a54": "nds_gate_skip",
+   "0x021c4acc": "nds_gate_skip",
+   "0x021c4b44": "nds_gate_skip",
+   "0x021c4c98": "nds_gate_skip",
+   "0x021c4d2c": "nds_gate_skip",
+   "0x021c4da4": "nds_gate_skip",
+   "0x021c4e1c": "nds_gate_skip",
+   "0x021c4f2c": "nds_gate_skip",
+   "0x021c503c": "nds_gate_skip",
+   "0x021c50b4": "nds_gate_skip",
+   "0x021c512c": "nds_gate_skip",
+   "0x021c5138": "nds_gate_skip",
+   "0x021c5144": "nds_gate_skip",
+   "0x021c51bc": "nds_gate_skip",
+   "0x021c528c": "nds_gate_skip",
+   "0x021c5318": "nds_gate_skip",
+   "0x021c5370": "nds_gate_skip",
+   "0x021c53a8": "nds_gate_skip",
+   "0x021c54bc": "nds_gate_skip",
+   "0x021c5644": "nds_gate_skip",
+   "0x021c56a4": "nds_gate_skip"
   }
  },
  "AUSF": {
@@ -4038,7 +4915,9 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x02000064": "VBlankIntrWait",
@@ -4071,6 +4950,10 @@
   "data": {
    "OSi_ThreadInfo": "0x02151bd8",
    "OSi_IrqThreadQueue": "0x023c0000"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x020a0b28": "nds_hook_spin"
   }
  },
  "ASIE": {
@@ -4078,7 +4961,9 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x020000de": "CpuSet",
@@ -4097,6 +4982,7 @@
    "0x020bb4f0": "FSi_ReadRomCallback",
    "0x020bb640": "TP_WaitBusy",
    "0x020bb658": "TP_GetCalibratedPoint",
+   "0x020bb9f8": "hle_tp_latest_index",
    "0x020bba08": "TP_RequestAutoSamplingStartAsync",
    "0x020bbb1c": "TP_WaitCalibratedResult",
    "0x020bbb74": "TP_RequestSamplingAsync",
@@ -4114,6 +5000,9 @@
   "data": {
    "OSi_ThreadInfo": "0x0214afbc",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "hooks": {
+   "0x020bc960": "nds_hook_spin"
   }
  },
  "YVPJ": {
@@ -4166,7 +5055,11 @@
   "data": {
    "OSi_ThreadInfo": "0x020a9da4",
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "CP3E": {
   "arm_stack": true,
@@ -4197,14 +5090,20 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x027e0000"
-  }
+  },
+  "values": {
+   "nds_tp_validity": "1"
+  },
+  "overlays": "multi"
  },
  "AZWP": {
   "arm_stack": true,
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_old_sdk": "1"
+   "nds_old_sdk": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
   },
   "names": {
    "0x020040ea": "CpuSet",
@@ -4227,6 +5126,7 @@
    "0x0208205c": "hle_tp_latest_raw",
    "0x020821b0": "TP_RequestAutoSamplingStopAsync",
    "0x02082254": "TP_RequestAutoSamplingStartAsync",
+   "0x02082368": "TP_WaitCalibratedResult",
    "0x020823e8": "TP_RequestSamplingAsync",
    "0x0208258c": "TP_GetUserInfo",
    "0x02082618": "TP_Init",
@@ -4241,6 +5141,11 @@
   "data": {
    "OSi_ThreadInfo": "0x0226d7c4",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "overlays": "multi",
+  "hooks": {
+   "0x0206ebcc": "nds_hook_spin",
+   "0x02083ab4": "nds_hook_spin"
   }
  },
  "BW7E": {
@@ -4271,6 +5176,13 @@
   },
   "data": {
    "OSi_IrqThreadQueue": "0x02fe0000"
+  },
+  "values": {
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1"
+  },
+  "hooks": {
+   "0x0202a740": "nds_hook_spin"
   }
  },
  "TBWJ": {
@@ -4313,12 +5225,20 @@
   "data": {
    "OSi_ThreadInfo": "0x020f21c4",
    "OSi_IrqThreadQueue": "0x027e0060"
+  },
+  "values": {
+   "nds_tp_validity": "1"
   }
  },
  "AZKP": {
   "arm_stack": true,
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
+  "values": {
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1",
+   "nds_snd_old_ids": "1"
+  },
   "names": {
    "0x02000078": "GetCRC16",
    "0x02000162": "CpuSet",
@@ -4334,10 +5254,12 @@
    "0x02048d40": "OS_InitContext",
    "0x02048da4": "OS_SaveContext",
    "0x02048df0": "OS_LoadContext",
+   "0x0204a2e0": "OS_GetProcMode",
    "0x0204df24": "FSi_ReadRomCallback",
    "0x0204e074": "TP_WaitBusy",
    "0x0204e08c": "TP_GetCalibratedPoint",
    "0x0204e42c": "TP_RequestSetStabilityAsync",
+   "0x0204e4e8": "TP_WaitCalibratedResult",
    "0x0204e568": "TP_RequestSamplingAsync",
    "0x0204e70c": "TP_GetUserInfo",
    "0x0204e798": "TP_Init",
@@ -4355,12 +5277,21 @@
   "data": {
    "OSi_ThreadInfo": "0x0206b9dc",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "hooks": {
+   "0x0204f5b4": "nds_hook_spin"
   }
  },
  "AZTP": {
   "arm_stack": true,
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
+  "values": {
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1",
+   "nds_snd_old_ids": "1",
+   "nds_capture_3d": "1"
+  },
   "names": {
    "0x020001cc": "Sqrt",
    "0x0200027a": "Div",
@@ -4375,11 +5306,12 @@
    "0x02069e68": "OS_InitContext",
    "0x02069ecc": "OS_SaveContext",
    "0x02069f18": "OS_LoadContext",
+   "0x0206abe8": "OS_GetProcMode",
    "0x0206e6a0": "FSi_ReadRomCallback",
    "0x0206e7f0": "TP_WaitBusy",
    "0x0206e86c": "TP_GetCalibratedPoint",
    "0x0206ec0c": "TP_RequestSetStabilityAsync",
-   "0x0206ecc8": "TP_WaitCalibratedResult",
+   "0x0206ecc8": "TP_WaitRawResult",
    "0x0206ed20": "TP_RequestSamplingAsync",
    "0x0206eec4": "TP_GetUserInfo",
    "0x0206ef50": "TP_Init",
@@ -4396,6 +5328,9 @@
   "data": {
    "OSi_ThreadInfo": "0x021846b4",
    "OSi_IrqThreadQueue": "0x027c0000"
+  },
+  "hooks": {
+   "0x0206fa74": "nds_hook_spin"
   }
  },
  "IPKE": {
@@ -4404,9 +5339,14 @@
   "mwcc_thumb_switch": true,
   "values": {
    "nds_nvram": "1",
-   "nds_gxfifo_irq": "1"
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1",
+   "nds_snd_src_check": "1"
   },
   "overlays": "multi",
+  "hooks": {
+   "0x020c2450": "nds_hook_spin"
+  },
   "names": {
    "0x020001ba": "CpuSet",
    "0x02000224": "Halt",
@@ -4429,8 +5369,11 @@
    "0x020d9ef0": "TP_Init",
    "0x020d9f68": "TP_GetUserInfo",
    "0x020da124": "TP_RequestSamplingAsync",
+   "0x020da1b8": "TP_WaitRawResult",
    "0x020da208": "TP_RequestAutoSamplingStartAsync",
    "0x020da308": "TP_RequestAutoSamplingStopAsync",
+   "0x020da3a0": "TP_GetLatestRawPointInAuto",
+   "0x020da4e4": "hle_tp_latest_index",
    "0x020da6e0": "TP_GetCalibratedPoint",
    "0x020da804": "TP_WaitBusy",
    "0x020db1e0": "PM_SetBackLightAsync",
@@ -4480,9 +5423,53 @@
    "OSi_ThreadInfo": "0x021e16a0",
    "OSi_IrqThreadQueue": "0x027e0060"
   },
-  "hooks": {
-   "0x020c2450": "nds_hook_spin"
-  }
+  "gates": {
+   "0x0225f248": "nds_gate_skip",
+   "0x0225f300": "nds_gate_skip",
+   "0x0225f398": "nds_gate_skip",
+   "0x0225f4a8": "nds_gate_skip",
+   "0x0225f520": "nds_gate_skip",
+   "0x0225f598": "nds_gate_skip",
+   "0x0225f610": "nds_gate_skip",
+   "0x0225f688": "nds_gate_skip",
+   "0x0225f938": "nds_gate_skip",
+   "0x0225fa10": "nds_gate_skip",
+   "0x0225fb24": "nds_gate_skip",
+   "0x0225fb9c": "nds_gate_skip",
+   "0x0225fc14": "nds_gate_skip",
+   "0x0225fea8": "nds_gate_skip",
+   "0x0225ff30": "nds_gate_skip",
+   "0x0225ffe8": "nds_gate_skip",
+   "0x02260098": "nds_gate_skip",
+   "0x02260148": "nds_gate_skip",
+   "0x022601c0": "nds_gate_skip",
+   "0x02260238": "nds_gate_skip",
+   "0x022603bc": "nds_gate_skip",
+   "0x02260414": "nds_gate_skip",
+   "0x0226048c": "nds_gate_skip",
+   "0x02260504": "nds_gate_skip",
+   "0x022605c8": "nds_gate_skip",
+   "0x0226068c": "nds_gate_skip",
+   "0x02260704": "nds_gate_skip",
+   "0x02260838": "nds_gate_skip",
+   "0x022609b0": "nds_gate_skip",
+   "0x02260abc": "nds_gate_skip",
+   "0x02260b14": "nds_gate_skip",
+   "ov123:0x0225f020": "nds_gate_skip",
+   "ov123:0x0225f0d8": "nds_gate_skip",
+   "ov123:0x0225f190": "nds_gate_skip",
+   "ov123:0x0225f430": "nds_gate_skip",
+   "ov123:0x0225f74c": "nds_gate_skip",
+   "ov123:0x0225f824": "nds_gate_skip",
+   "ov123:0x0225fc8c": "nds_gate_skip",
+   "ov123:0x022607c4": "nds_gate_skip",
+   "ov123:0x02260884": "nds_gate_skip",
+   "ov123:0x022608a8": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   123
+  ],
+  "ov_missing_calls": true
  },
  "IRBO": {
   "arm_stack": true,
@@ -4491,14 +5478,63 @@
   "values": {
    "nds_stack_reuse": "1",
    "nds_nvram": "1",
-   "nds_twl_shared": "1"
+   "nds_twl_shared": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1",
+   "nds_snd_src_check": "1"
   },
   "stubs": {
    "0x01ff8000": "nds_stub_return",
    "0x01ff801c": "nds_stub_return"
   },
   "gates": {
-   "0x02084ab0": "nds_gate_skip"
+   "0x02084ab0": "nds_gate_skip",
+   "0x02187fa0": "nds_gate_skip",
+   "0x02188040": "nds_gate_skip",
+   "0x021880e0": "nds_gate_skip",
+   "0x02188180": "nds_gate_skip",
+   "0x02188210": "nds_gate_skip",
+   "0x021882a0": "nds_gate_skip",
+   "0x021882dc": "nds_gate_skip",
+   "0x02188318": "nds_gate_skip",
+   "0x02188354": "nds_gate_skip",
+   "0x02188390": "nds_gate_skip",
+   "0x021883cc": "nds_gate_skip",
+   "0x02188450": "nds_gate_skip",
+   "0x0218856c": "nds_gate_skip",
+   "0x02188688": "nds_gate_skip",
+   "0x021887a4": "nds_gate_skip",
+   "0x021888fc": "nds_gate_skip",
+   "0x02188938": "nds_gate_skip",
+   "0x02188974": "nds_gate_skip",
+   "0x02188b48": "nds_gate_skip",
+   "0x02188bd0": "nds_gate_skip",
+   "0x02188cdc": "nds_gate_skip",
+   "0x02188d8c": "nds_gate_skip",
+   "0x02188e3c": "nds_gate_skip",
+   "0x02188e78": "nds_gate_skip",
+   "0x02188eb4": "nds_gate_skip",
+   "0x02189098": "nds_gate_skip",
+   "0x021890d4": "nds_gate_skip",
+   "0x02189110": "nds_gate_skip",
+   "0x02189228": "nds_gate_skip",
+   "0x02189340": "nds_gate_skip",
+   "0x0218937c": "nds_gate_skip",
+   "0x021893b8": "nds_gate_skip",
+   "0x021893c4": "nds_gate_skip",
+   "0x021893d0": "nds_gate_skip",
+   "0x0218940c": "nds_gate_skip",
+   "0x02189528": "nds_gate_skip",
+   "0x02189580": "nds_gate_skip",
+   "0x021895b8": "nds_gate_skip",
+   "0x021896d0": "nds_gate_skip",
+   "0x02189858": "nds_gate_skip",
+   "0x021898b0": "nds_gate_skip",
+   "ov230:0x02187f00": "nds_gate_skip",
+   "ov230:0x021888c0": "nds_gate_skip",
+   "ov230:0x02188c60": "nds_gate_skip",
+   "ov230:0x02189004": "nds_gate_skip",
+   "ov230:0x0218949c": "nds_gate_skip"
   },
   "overlays": "multi",
   "names": {
@@ -4526,8 +5562,11 @@
    "0x0208a924": "TP_Init",
    "0x0208a998": "TP_GetUserInfo",
    "0x0208ab1c": "TP_RequestSamplingAsync",
+   "0x0208abb8": "TP_WaitRawResult",
    "0x0208ac0c": "TP_RequestAutoSamplingStartAsync",
    "0x0208ad14": "TP_RequestAutoSamplingStopAsync",
+   "0x0208adb4": "TP_GetLatestRawPointInAuto",
+   "0x0208af08": "hle_tp_latest_index",
    "0x0208b104": "TP_GetCalibratedPoint",
    "0x0208b220": "TP_WaitBusy",
    "0x0208bd50": "PM_SetBackLightAsync",
@@ -4573,7 +5612,13 @@
   "data": {
    "OSi_ThreadInfo": "0x02150fec",
    "OSi_IrqThreadQueue": "0x02fe00a0"
-  }
+  },
+  "hooks": {
+   "0x0206dbdc": "nds_hook_spin"
+  },
+  "overlay_fallback": [
+   230
+  ]
  },
  "IREO": {
   "arm_stack": true,
@@ -4582,7 +5627,11 @@
   "values": {
    "nds_stack_reuse": "1",
    "nds_nvram": "1",
-   "nds_twl_shared": "1"
+   "nds_twl_shared": "1",
+   "nds_tp_validity": "1",
+   "nds_gxfifo_irq": "1",
+   "nds_vblank_count": "1",
+   "nds_snd_src_check": "1"
   },
   "stubs": {
    "0x01ff8000": "nds_stub_return",
@@ -4630,8 +5679,73 @@
    "OSi_ThreadInfo": "0x0214c22c"
   },
   "gates": {
-   "0x02079f5c": "nds_gate_skip"
-  }
+   "0x02079f5c": "nds_gate_skip",
+   "0x0217f71c": "nds_gate_skip",
+   "0x0217f954": "nds_gate_skip",
+   "0x0217fa70": "nds_gate_skip",
+   "0x0217fb1c": "nds_gate_skip",
+   "0x0217fbc8": "nds_gate_skip",
+   "0x0217fc74": "nds_gate_skip",
+   "0x0217fd54": "nds_gate_skip",
+   "0x0217fd90": "nds_gate_skip",
+   "0x0217fe74": "nds_gate_skip",
+   "0x02180170": "nds_gate_skip",
+   "0x021802ac": "nds_gate_skip",
+   "0x0218044c": "nds_gate_skip",
+   "0x021805ec": "nds_gate_skip",
+   "0x0218092c": "nds_gate_skip",
+   "0x02180a84": "nds_gate_skip",
+   "0x02180b30": "nds_gate_skip",
+   "0x02180bdc": "nds_gate_skip",
+   "0x02180d04": "nds_gate_skip",
+   "0x02180dc8": "nds_gate_skip",
+   "0x02180f44": "nds_gate_skip",
+   "0x0218101c": "nds_gate_skip",
+   "0x02181118": "nds_gate_skip",
+   "0x021811ac": "nds_gate_skip",
+   "0x02181958": "nds_gate_skip",
+   "0x02182104": "nds_gate_skip",
+   "0x021821b0": "nds_gate_skip",
+   "0x0218225c": "nds_gate_skip",
+   "0x02182308": "nds_gate_skip",
+   "0x021a31fc": "nds_gate_skip",
+   "0x021a3328": "nds_gate_skip",
+   "0x021a3634": "nds_gate_skip",
+   "0x021a36e0": "nds_gate_skip",
+   "0x021a3870": "nds_gate_skip",
+   "0x021a3934": "nds_gate_skip",
+   "0x021a3c0c": "nds_gate_skip",
+   "0x021a4300": "nds_gate_skip",
+   "0x021a43ac": "nds_gate_skip",
+   "0x021a454c": "nds_gate_skip",
+   "0x021a46ec": "nds_gate_skip",
+   "0x021a48a0": "nds_gate_skip",
+   "0x021a4918": "nds_gate_skip",
+   "ov165:0x021a30f8": "nds_gate_skip",
+   "ov165:0x021a3150": "nds_gate_skip",
+   "ov165:0x021a33fc": "nds_gate_skip",
+   "ov165:0x021a3518": "nds_gate_skip",
+   "ov165:0x021a3a14": "nds_gate_skip",
+   "ov165:0x021a3ab0": "nds_gate_skip",
+   "ov165:0x021a3b78": "nds_gate_skip",
+   "ov165:0x021a4484": "nds_gate_skip",
+   "ov165:0x021a44c0": "nds_gate_skip",
+   "ov165:0x021a45a4": "nds_gate_skip",
+   "ov337:0x0217f600": "nds_gate_skip",
+   "ov337:0x0217f838": "nds_gate_skip",
+   "ov337:0x0217fe1c": "nds_gate_skip",
+   "ov337:0x0217ffbc": "nds_gate_skip",
+   "ov337:0x021801e8": "nds_gate_skip",
+   "ov337:0x0218078c": "nds_gate_skip",
+   "ov337:0x021809d8": "nds_gate_skip",
+   "ov337:0x02180ea8": "nds_gate_skip"
+  },
+  "hooks": {
+   "0x02067bd4": "nds_hook_spin"
+  },
+  "overlay_fallback": [
+   337
+  ]
  },
  "B2JJ": {
   "arm_stack": true,
@@ -4640,9 +5754,13 @@
   "values": {
    "nds_stack_reuse": "1",
    "nds_nvram": "1",
-   "nds_gxfifo_irq": "1"
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1"
   },
   "overlays": "multi",
+  "hooks": {
+   "0x0202e35c": "nds_hook_spin"
+  },
   "names": {
    "0x01ffa484": "TP_WaitCalibratedResult",
    "0x020000f6": "GetCRC16",
@@ -4666,6 +5784,7 @@
    "0x0200dbc0": "TP_Init",
    "0x0200dc38": "TP_GetUserInfo",
    "0x0200ddf4": "TP_RequestSamplingAsync",
+   "0x0200de88": "TP_WaitRawResult",
    "0x0200ded8": "TP_RequestAutoSamplingStartAsync",
    "0x0200dfd8": "TP_RequestAutoSamplingStopAsync",
    "0x0200e070": "hle_tp_latest_index",
@@ -4716,9 +5835,6 @@
   "data": {
    "OSi_ThreadInfo": "0x020e33e4",
    "OSi_IrqThreadQueue": "0x027e0060"
-  },
-  "hooks": {
-   "0x0202e35c": "nds_hook_spin"
   }
  },
  "BRJE": {
@@ -4728,7 +5844,8 @@
   "values": {
    "nds_nvram": "1",
    "nds_gxfifo_irq": "1",
-   "nds_twl_shared": "1"
+   "nds_twl_shared": "1",
+   "nds_tp_validity": "1"
   },
   "overlays": "multi",
   "hooks": {
@@ -4750,6 +5867,7 @@
    "0x020068fc": "OS_LoadContext",
    "0x0200818c": "OS_GetProcMode",
    "0x0200d558": "FSi_ReadRomCallback",
+   "0x0200dddc": "TP_GetLatestRawPointInAuto",
    "0x0200e254": "TP_WaitBusy",
    "0x0200e780": "PM_SetBackLightAsync",
    "0x0200e808": "PM_SetBackLight",
@@ -4769,7 +5887,56 @@
   "data": {
    "OSi_ThreadInfo": "0x0215ce00",
    "OSi_IrqThreadQueue": "0x027e0060"
-  }
+  },
+  "gates": {
+   "0x02176a00": "nds_gate_skip",
+   "0x02176aa0": "nds_gate_skip",
+   "0x02176b40": "nds_gate_skip",
+   "0x02176be0": "nds_gate_skip",
+   "0x02176c80": "nds_gate_skip",
+   "0x02176d10": "nds_gate_skip",
+   "0x02176da0": "nds_gate_skip",
+   "0x02176ddc": "nds_gate_skip",
+   "0x02176e18": "nds_gate_skip",
+   "0x02176e54": "nds_gate_skip",
+   "0x02176e90": "nds_gate_skip",
+   "0x02176ecc": "nds_gate_skip",
+   "0x02176f50": "nds_gate_skip",
+   "0x0217706c": "nds_gate_skip",
+   "0x02177188": "nds_gate_skip",
+   "0x021772a4": "nds_gate_skip",
+   "0x021773c0": "nds_gate_skip",
+   "0x021773fc": "nds_gate_skip",
+   "0x02177438": "nds_gate_skip",
+   "0x02177474": "nds_gate_skip",
+   "0x02177650": "nds_gate_skip",
+   "0x02177710": "nds_gate_skip",
+   "0x021777e8": "nds_gate_skip",
+   "0x02177864": "nds_gate_skip",
+   "0x02177914": "nds_gate_skip",
+   "0x021779c4": "nds_gate_skip",
+   "0x02177a00": "nds_gate_skip",
+   "0x02177a3c": "nds_gate_skip",
+   "0x02177ad0": "nds_gate_skip",
+   "0x02177b0c": "nds_gate_skip",
+   "0x02177d4c": "nds_gate_skip",
+   "0x02177f8c": "nds_gate_skip",
+   "0x02177fc8": "nds_gate_skip",
+   "0x02178004": "nds_gate_skip",
+   "0x02178010": "nds_gate_skip",
+   "0x0217801c": "nds_gate_skip",
+   "0x02178058": "nds_gate_skip",
+   "0x021780e0": "nds_gate_skip",
+   "0x0217816c": "nds_gate_skip",
+   "0x021781c4": "nds_gate_skip",
+   "0x021781fc": "nds_gate_skip",
+   "0x02178314": "nds_gate_skip",
+   "0x0217849c": "nds_gate_skip",
+   "0x021784f4": "nds_gate_skip"
+  },
+  "overlay_fallback": [
+   0
+  ]
  },
  "CCUJ": {
   "arm_stack": true,
@@ -4777,11 +5944,21 @@
   "mwcc_thumb_switch": true,
   "values": {
    "nds_nvram": "1",
-   "nds_gxfifo_irq": "1"
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1"
   },
   "overlays": "multi",
   "hooks": {
    "0x02064e50": "nds_hook_spin"
+  },
+  "gates": {
+   "0x020afdd8": "nds_gate_skip",
+   "0x020afef8": "nds_gate_skip",
+   "0x020b009c": "nds_gate_skip",
+   "0x020b0140": "nds_gate_skip",
+   "0x020b0250": "nds_gate_skip",
+   "0x020b0328": "nds_gate_skip",
+   "0x020b0400": "nds_gate_skip"
   },
   "names": {
    "0x02000156": "IntrWait",
@@ -4806,8 +5983,8 @@
    "0x0200e4d8": "TP_Init",
    "0x0200e550": "TP_GetUserInfo",
    "0x0200e70c": "TP_RequestAutoSamplingStartAsync",
-   "0x0200e80c": "hle_tp_latest_raw",
-   "0x0200e950": "hle_tp_latest_calibrated",
+   "0x0200e80c": "TP_GetLatestRawPointInAuto",
+   "0x0200e950": "TP_GetLatestCalibratedPointInAuto",
    "0x0200eb58": "TP_GetCalibratedPoint",
    "0x0200ec7c": "TP_WaitBusy",
    "0x0200f07c": "PM_SetBackLightAsync",
@@ -4853,15 +6030,6 @@
   "data": {
    "OSi_ThreadInfo": "0x02119658",
    "OSi_IrqThreadQueue": "0x027e0060"
-  },
-  "gates": {
-   "0x020afdd8": "nds_gate_skip",
-   "0x020afef8": "nds_gate_skip",
-   "0x020b009c": "nds_gate_skip",
-   "0x020b0140": "nds_gate_skip",
-   "0x020b0250": "nds_gate_skip",
-   "0x020b0328": "nds_gate_skip",
-   "0x020b0400": "nds_gate_skip"
   }
  },
  "YW2E": {
@@ -4869,6 +6037,10 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "overlays": "multi",
+  "values": {
+   "nds_nvram": "1",
+   "nds_tp_validity": "1"
+  },
   "names": {
    "0x02000082": "CpuFastSet",
    "0x020001c6": "IntrWait",
@@ -4890,6 +6062,7 @@
    "0x0200d544": "TP_Init",
    "0x0200d5bc": "TP_GetUserInfo",
    "0x0200d778": "TP_RequestSamplingAsync",
+   "0x0200d80c": "TP_WaitRawResult",
    "0x0200d85c": "TP_RequestAutoSamplingStartAsync",
    "0x0200d95c": "TP_RequestAutoSamplingStopAsync",
    "0x0200d9f4": "hle_tp_latest_index",
@@ -4943,9 +6116,6 @@
   "data": {
    "OSi_ThreadInfo": "0x0212dca4",
    "OSi_IrqThreadQueue": "0x027e00e0"
-  },
-  "values": {
-   "nds_nvram": "1"
   }
  },
  "UORE": {
@@ -4953,7 +6123,8 @@
   "lift_parts": 4,
   "mwcc_thumb_switch": true,
   "values": {
-   "nds_nvram": "1"
+   "nds_nvram": "1",
+   "nds_tp_validity": "1"
   },
   "overlays": "multi",
   "names": {
@@ -5032,7 +6203,9 @@
   "mwcc_thumb_switch": true,
   "values": {
    "nds_nvram": "1",
-   "nds_gxfifo_irq": "1"
+   "nds_gxfifo_irq": "1",
+   "nds_tp_validity": "1",
+   "nds_snd_src_check": "1"
   },
   "overlays": "multi",
   "hooks": {
@@ -5048,7 +6221,6 @@
    "0x0200066e": "Div",
    "0x020006ee": "Halt",
    "0x020007a0": "IntrWait",
-   "0x020c5d9c": "hle_tp_latest_index",
    "0x020cb204": "OS_SelectThread",
    "0x020cbac4": "OS_InitContext",
    "0x020cbb30": "OS_SaveContext",
@@ -5058,9 +6230,11 @@
    "0x020d1fcc": "FSi_ReadRomCallback",
    "0x020d36d8": "TP_WaitBusy",
    "0x020d36f0": "TP_GetCalibratedPoint",
+   "0x020d3a90": "hle_tp_latest_index",
+   "0x020d3aa0": "TP_GetLatestRawPointInAuto",
    "0x020d3c14": "TP_RequestAutoSamplingStopAsync",
    "0x020d3cb8": "TP_RequestAutoSamplingStartAsync",
-   "0x020d3dcc": "TP_WaitCalibratedResult",
+   "0x020d3dcc": "TP_WaitRawResult",
    "0x020d3e24": "TP_RequestSamplingAsync",
    "0x020d400c": "TP_GetUserInfo",
    "0x020d40b8": "TP_Init",

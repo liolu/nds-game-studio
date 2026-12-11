@@ -157,6 +157,13 @@ void io_poll(void) {
         present_frame();
         if (nds_cb.frame) nds_mods_frame(nds_frame);
         nds_frame++;
+        /* nds_vblank_count (Pokemon Noir 2) : compteur d'images de l'ARM7 (OS_GetVBlankCount, zone systeme +0xC3C) ;
+         * fige, une boucle "autant de pas que d'images passees" tourne 2^32 fois */
+        extern const u32 nds_vblank_count;
+        if (nds_vblank_count) {
+            REG32(0x027FFC3Cu)++;
+            if (nds_twl_shared) REG32(0x02FFFC3Cu) = REG32(0x027FFC3Cu);
+        }
         if (stat & 8) io_raise(1);
         arm7_tick();
         next_vblank += PERIOD;
@@ -229,6 +236,10 @@ void net_irq(void);
 /* Accroche : le jeu attend ici en boucle qu'une interruption change une variable. Sur la console l'interruption arrive d'elle-meme ; ici elle
  * n'arrive que si le code touche un registre, il faut donc lui laisser la place. */
 void nds_hook_spin(u32 r0) {
+    static int spin_log = -1; /* essais : --spin-log ecrit l'etat des interruptions tous les 2^20 passages */
+    static u32 spins;
+    if (spin_log < 0) spin_log = nds_arg("--spin-log", 0);
+    if (spin_log && !(++spins & 0xFFFFF)) nds_log("attente : cpsr=%x ime=%x ie=%x if=%x in_irq=%u", nds_cpsr, REG32(IO + 0x208), REG32(IO + 0x210), if_state, in_irq);
     io_poll();
     if (!in_irq && !(nds_cpsr & 0x80)) irq_deliver();
 }
@@ -242,9 +253,11 @@ void irq_deliver(void) {
         Fn vec = (Fn)nds_call_target(handler);
         in_irq = 1;
         nds_cpsr |= 0x80;
-        /* TwlSDK : OSi_RescheduleThread reporte le changement de fil si OS_GetProcMode() est IRQ, pas d'apres irqDepth */
-        extern const u32 nds_twl_shared;
-        if (nds_twl_shared) nds_cpsr = (nds_cpsr & ~0x1Fu) | 0x12u;
+        /* TwlSDK : OSi_RescheduleThread reporte le changement de fil si OS_GetProcMode() est IRQ, pas d'apres irqDepth.
+         * nds_irq_mode (Brain Training) : pareil pour un vieux SDK. Sans lui, le fil reveille par une alarme tourne avant la
+         * fin du gestionnaire, reprend sa pile et ecrase l'alarme (posee sur cette pile) que le gestionnaire relit ensuite */
+        extern const u32 nds_twl_shared, nds_irq_mode;
+        if (nds_twl_shared || nds_irq_mode) nds_cpsr = (nds_cpsr & ~0x1Fu) | 0x12u;
         REG32(IO + 0x214) = if_state;
         CLOSE();
         net_irq();

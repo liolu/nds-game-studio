@@ -478,6 +478,9 @@ class Lifter:
             wb = "%s=%s;" % (base, off)
         elif pre_wb:
             wb = "%s=_a;" % base
+        if (wb and re.fullmatch(r"0x[0-9a-f]+u", base)) or (mn.startswith("ld") and re.fullmatch(r"0x[0-9a-f]+u", d or "")):
+            # reecriture de pc ou ldrh/ldrsh vers pc (donnees lues comme du code, Fairy Tail) : rien d'assignable en C
+            return "nds_unhandled(__func__, 0x%x);" % ins.address, False
         if mn == "ldrd":
             d2 = rv(ops[1])
             return s + "{u32 _x=RD32(_a&~3u),_y=RD32((_a&~3u)+4); %s %s=_x; %s=_y;}}" % (wb, d, d2), False
@@ -703,8 +706,22 @@ class Lifter:
                 c = self.decode(dbl.address - back, True)
                 if c is not None and c.mnemonic == "cmp" and c.operands[0].reg == idx and c.operands[1].type == ARM_OP_IMM:
                     # la borne haute : le cmp suivi de bgt/bhi/ble/bls (cle <= n) ou bge/bhs/blo (cle < n) ; un "cmp rI, #0 ; blt" ne compte pas
-                    nxt = self.decode(c.address + 2, True)
-                    br = nxt.mnemonic if nxt is not None else ""
+                    # le branchement peut venir apres des instructions qui ne touchent pas aux drapeaux (Pokemon Diamant :
+                    # cmp ; str ; add r0, sp, #0 ; strb ; bhi)
+                    at, br = c.address + 2, ""
+                    while at < dbl.address:
+                        nxt = self.decode(at, True)
+                        if nxt is None:
+                            break
+                        m = nxt.mnemonic
+                        if m.startswith("b"):
+                            br = m
+                            break
+                        if m in ("cmp", "cmn", "tst") or (m.endswith("s") and not m.startswith(("ldm", "stm"))):
+                            break
+                        at += nxt.size
+                    if c.operands[1].imm == 0 and br in ("bge", "blt"):
+                        continue  # borne basse (cmp rI, #0 ; bge vers la table) : la borne haute est plus haut (Pokemon Noir)
                     if br in ("bgt", "bhi", "ble", "bls"):  # sortie si > n, ou entree si <= n
                         count = c.operands[1].imm + 1
                     elif br in ("bge", "bhs", "blo"):
@@ -721,9 +738,27 @@ class Lifter:
                         break
                     if low is None and c.mnemonic.startswith("sub") and c.operands[0].reg == idx and c.operands[-1].type == ARM_OP_IMM:
                         low = c.operands[-1].imm
+                    elif low is None and c.mnemonic.startswith("add") and c.operands[0].reg == idx and c.operands[-1].type == ARM_OP_IMM \
+                            and len(c.operands) == 3 and c.operands[1].reg not in (idx, ARM_REG_PC, ARM_REG_SP):
+                        low = -c.operands[-1].imm  # "adds rI, rS, #k ; bmi" : cles -k .. haut (Pokemon Diamant)
                     elif low is not None and c.mnemonic == "cmp" and c.operands[1].type == ARM_OP_IMM:
                         count = c.operands[1].imm - low + 1
                         break
+            if count is None:
+                # bornes en registre (Pokemon Diamant) : "cmp rX, rH ; bgt" puis "subs rL, rH, #k ; subs rI, rX, rL ; bmi"
+                # -> cles rH - k .. rH, soit k + 1 cases
+                sub = self.decode(dbl.address - 4, True)
+                lowk = self.decode(dbl.address - 6, True)
+                if (sub is not None and lowk is not None and sub.mnemonic.startswith("sub") and len(sub.operands) == 3
+                        and sub.operands[0].reg == idx and sub.operands[2].type == ARM_OP_REG
+                        and lowk.mnemonic.startswith("sub") and lowk.operands[0].reg == sub.operands[2].reg
+                        and lowk.operands[-1].type == ARM_OP_IMM):
+                    hreg = lowk.operands[1].reg if len(lowk.operands) == 3 else lowk.operands[0].reg
+                    c = self.decode(dbl.address - 10, True)
+                    nxt = self.decode(dbl.address - 8, True)
+                    if (c is not None and nxt is not None and c.mnemonic == "cmp" and c.operands[1].type == ARM_OP_REG
+                            and c.operands[1].reg == hreg and nxt.mnemonic in ("bgt", "bhi")):
+                        count = lowk.operands[-1].imm + 1
         if not count or count > 512:
             return None
         base = ad.address + 4 + ld.operands[1].mem.disp
@@ -844,6 +879,12 @@ class Lifter:
                 pads.append(pad)
                 labels.add(pad)
                 work.append(pad)
+        # accroche a l'interieur d'une fonction (patches.json "hooks" sur une etiquette de boucle) : appelee a chaque passage,
+        # pour une attente pure qui ne laisse jamais passer d'interruption (Brain Training) ; l'entree est traitee plus bas
+        for a in list(out):
+            if a != entry and a in self.hooks:
+                t, n, sz = out[a]
+                out[a] = ("if (1) { extern void %s(u32); %s(r0); } %s" % (self.hooks[a], self.hooks[a], t), n, sz)
         lines = []
         addrs = sorted(out)
         for i, a in enumerate(addrs):

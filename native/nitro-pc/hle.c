@@ -16,7 +16,8 @@ static void current_touch(TPData *d) {
     d->x = (u16)x;
     d->y = (u16)y;
     d->touch = (u16)(down != 0);
-    d->validity = 0;
+    extern const u32 nds_tp_validity; /* stylet leve : invalide en x et y (TP_VALIDITY_INVALID_XY), comme l'ARM7 */
+    d->validity = (u16)(!down && nds_tp_validity ? 3 : 0);
 }
 
 /* Rappel de l'echantillonnage automatique (TP_SetCallback) : seulement pour un jeu qui nomme hle_tp_set_callback et
@@ -57,6 +58,15 @@ u32 TP_WaitCalibratedResult(u32 d) {
     return 0;
 }
 void TP_GetCalibratedPoint(u32 disp, u32 raw) { *(TPData *)DS(disp) = *(const TPData *)DS(raw); }
+/* Lectures qui attendent l'ARM7 ou lisent le tampon automatique par l'etat interne du SDK (rempli par la vraie
+ * TP_RequestAutoSamplingStartAsync, remplacee ici) : seulement pour un jeu qui les nomme dans patches.json
+ * (Pokemon Diamant/HeartGold : TP_RequestRawSampling = TP_RequestSamplingAsync + TP_WaitRawResult). */
+u32 TP_WaitRawResult(u32 d) {
+    current_touch((TPData *)DS(d));
+    return 0;
+}
+void TP_GetLatestRawPointInAuto(u32 d) { current_touch((TPData *)DS(d)); }
+void TP_GetLatestCalibratedPointInAuto(u32 d) { current_touch((TPData *)DS(d)); }
 u32 TP_RequestAutoSamplingStartAsync(u32 vcount, u32 freq, u32 buf, u32 size) {
     auto_buf = buf ? (TPData *)DS(buf) : 0;
     auto_size = size & 0xFFFF;

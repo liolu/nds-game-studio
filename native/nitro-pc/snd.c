@@ -242,13 +242,19 @@ static u32 fall_rate(u32 v) {
 }
 
 /* bank : banque en memoire DS ; ses archives d'ondes y sont rangees par adresse DS */
+/* nds_snd_src_check (Pokemon Noir) : une archive ou une onde hors de la memoire principale (adresse non initialisee, 0xAAAA...)
+ * n'est pas lue : la console lirait n'importe quoi sans planter, ici la lecture sort de la memoire DS */
+extern const u32 nds_snd_src_check;
+static int snd_bad(u32 a) { return nds_snd_src_check && (a < 0x02000000u || a >= 0x03000000u); }
+
 static const u8 *arc_wave(const u8 *bank, u32 arc_slot, u32 wave) {
     u32 arc_addr = *(u32 *)(bank + 0x18 + arc_slot * 8);
-    if (!arc_addr) return 0;
+    if (!arc_addr || snd_bad(arc_addr)) return 0;
     const u8 *arc = DS(arc_addr);
     if (wave >= *(u32 *)(arc + 0x38)) return 0;
     u32 v = *(u32 *)(arc + 0x3C + wave * 4);
     if (!v) return 0;
+    if (v >= 0x02000000u && snd_bad(v)) return 0;
     return v < 0x02000000u ? arc + v : DS(v);
 }
 
@@ -677,7 +683,7 @@ void snd_command(u32 id, u32 *arg) {
     switch (id) {
     case 0: /* START_SEQ */
     case 2: /* PREPARE_SEQ */
-        if (arg[0] < PLAYERS) {
+        if (arg[0] < PLAYERS && !snd_bad(arg[1]) && !(arg[3] && snd_bad(arg[3]))) {
             /* sequence et banque : adresses DS ; banque 0 = aucune */
             player_start(&players[arg[0]], DS(arg[1]), arg[2], arg[3] ? DS(arg[3]) : 0);
             if (id == 0) players[arg[0]].paused = 0;
@@ -735,7 +741,7 @@ void snd_command(u32 id, u32 *arg) {
     }
     case 14: { /* SETUP_CHANNEL_PCM */
         u32 n = arg[0] & 0xFFFF;
-        if (n >= CHANNELS) break;
+        if (n >= CHANNELS || snd_bad(arg[1])) break;
         Chan *c = &ch[n];
         u32 timer = arg[0] >> 16;
         u32 fmt = (arg[3] >> 24) & 3, loop = (arg[3] >> 26) & 3;

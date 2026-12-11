@@ -5,8 +5,8 @@
    "c": 0.0,
    "code": 0.01,
    "data": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "ABCE": {
    "c": 10.02,
@@ -24,28 +24,36 @@
    "code": 31.4,
    "data": 100.0,
    "play": "starts",
-   "status": "experimental"
+   "status": "experimental",
+   "stops": {
+    "en": "stuck on the first screens (Sofdec logo)",
+    "fr": "bloque aux premiers ecrans (logo Sofdec)"
+   }
   },
   "ACBE": {
    "c": 0.0,
    "code": 0.01,
    "data": 0.0,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "ACCE": {
    "c": 32.25,
    "code": 33.43,
    "data": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "ACVE": {
    "c": 0.0,
    "code": 0.0,
    "data": 0.0,
    "play": "starts",
-   "status": "experimental"
+   "status": "experimental",
+   "stops": {
+    "en": "stuck on a cutscene after starting a game",
+    "fr": "bloque sur une cinematique apres le debut de partie"
+   }
   },
   "AD2J": {
    "c": 4.62,
@@ -64,7 +72,11 @@
   "ADAE": {
    "c": 0.0,
    "play": "starts",
-   "status": "experimental"
+   "status": "experimental",
+   "stops": {
+    "en": "crashes after the professor's intro, when the game proper begins",
+    "fr": "plante apres l'intro du professeur, au passage en jeu"
+   }
   },
   "ADGE": {
    "c": 63.5,
@@ -134,7 +146,7 @@
    "c": 11.75,
    "code": 11.45,
    "data": 0.0,
-   "play": "crash",
+   "play": "stuck",
    "status": "experimental"
   },
   "AL7E": {
@@ -182,7 +194,11 @@
    "code": 0.02,
    "data": 0.0,
    "play": "starts",
-   "status": "experimental"
+   "status": "experimental",
+   "stops": {
+    "en": "crashes after the menu",
+    "fr": "plante apres le menu"
+   }
   },
   "APDE": {
    "c": 16.02,
@@ -232,7 +248,7 @@
    "c": 0.0,
    "code": 0.01,
    "data": 0.0,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "AQIE": {
@@ -335,7 +351,7 @@
    "c": 1.68,
    "code": 0.55,
    "data": 7.52,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "ASPJ": {
@@ -370,7 +386,7 @@
    "c": 17.74,
    "code": 33.68,
    "data": 2.07,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "AUZE": {
@@ -412,21 +428,21 @@
    "c": 17.31,
    "code": 18.57,
    "data": 3.12,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "AZTP": {
    "c": 13.86,
    "code": 14.91,
    "data": 1.66,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "AZWP": {
    "c": 0.0,
    "code": 0.0,
    "data": 0.0,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "B2IE": {
@@ -438,8 +454,8 @@
   },
   "B2JJ": {
    "c": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "B3PP": {
    "c": 0.0,
@@ -558,8 +574,8 @@
   },
   "CCUJ": {
    "c": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "CD5E": {
    "c": 4.61,
@@ -572,7 +588,7 @@
    "c": 0.0,
    "code": 0.01,
    "data": 0.0,
-   "play": "crash",
+   "play": "stuck",
    "status": "experimental"
   },
   "CDZP": {
@@ -641,17 +657,21 @@
   "IPKE": {
    "c": 0.0,
    "play": "starts",
-   "status": "experimental"
+   "status": "experimental",
+   "stops": {
+    "en": "stuck in the professor's intro",
+    "fr": "bloque pendant l'intro du professeur"
+   }
   },
   "IRBO": {
    "c": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "IREO": {
    "c": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "TBWJ": {
    "c": 0.0,
@@ -669,8 +689,8 @@
   },
   "UORE": {
    "c": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "VPEV": {
    "c": 0.62,
@@ -704,7 +724,7 @@
    "c": 0.0,
    "code": 0.0,
    "data": 100.0,
-   "play": "crash",
+   "play": "stuck",
    "status": "experimental"
   },
   "YC2P": {
@@ -718,7 +738,7 @@
    "c": 0.0,
    "code": 0.01,
    "data": 0.0,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "YL2P": {
@@ -739,14 +759,14 @@
    "c": 24.58,
    "code": 26.21,
    "data": 100.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "YR9E": {
    "c": 0.0,
    "code": 0.01,
    "data": 0.0,
-   "play": "crash",
+   "play": "stuck",
    "status": "experimental"
   },
   "YRRE": {
@@ -767,7 +787,7 @@
    "c": 12.23,
    "code": 11.23,
    "data": 19.69,
-   "play": "crash",
+   "play": "starts",
    "status": "experimental"
   },
   "YSZE": {
@@ -781,7 +801,7 @@
    "c": 17.58,
    "code": 12.66,
    "data": 0.0,
-   "play": "crash",
+   "play": "stuck",
    "status": "experimental"
   },
   "YVPJ": {
@@ -793,8 +813,8 @@
   },
   "YW2E": {
    "c": 0.0,
-   "play": "starts",
-   "status": "experimental"
+   "play": "playable",
+   "status": "ok"
   },
   "YYBP": {
    "c": 2.66,
@@ -812,5 +832,5 @@
   }
  },
  "luau_host": 1,
- "toolchain": 21
+ "toolchain": 22
 }

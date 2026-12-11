@@ -75,6 +75,8 @@ par `native/games/index.json`) : un jeu porte, un jeu qui va plus loin ou qui ne
 2. `export_recipes.py <projets> <roms> --only CODE,...` pour sa recette et son entree d'`index.json` (le jeu y entre
    en experimental ; une construction en echec dans GAMES.md n'y entre pas) ; il ne passe
    dans `PLAYABLE` (`export_recipes.py`, statut ok, pastille verte) qu'une fois joue jusqu'en jeu par l'utilisateur ;
+   quand l'essai de l'utilisateur dit ou le jeu plante ou se bloque, le noter dans `STOPS` (`export_recipes.py`,
+   anglais + francais sans accents, montre sur la page du jeu et dans « Jeux compatibles ») et l'enlever une fois corrige ;
 3. le nom du jeu dans l'entree de `PATCHNOTES.md`.
 Un jeu qui n'est pas dans `index.json` n'apparait pas dans la liste, meme s'il tourne.
 

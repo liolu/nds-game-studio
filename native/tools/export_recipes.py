@@ -20,10 +20,25 @@ import recipe
 
 GAMES = HERE.parent / "games"
 PLAYABLE = {"AJTP", "AR5E", "AL7E", "APDE", "ABCE", "AHEP", "ASJP",
+            # essai a l'ecran de l'utilisateur, 2026-12-10 : Tomodachi Collection, Cooking Mama, Powerpuff Girls Z
+            "CCUJ", "ACCE", "YPPJ",
+            # deuxieme essai, 2026-12-11 : DQM Joker 2 Pro, WarioWare D.I.Y., Advance Wars, Sims 2 Animaux, Zoo Keeper, Zoo Tycoon
+            "B2JJ", "UORE", "YW2E", "A4OP", "AZKP", "AZTP",
+            # troisieme essai, 2026-12-11 : Pokemon Noir, Pokemon Noir 2
+            "IRBO", "IREO",
             # zones (versions d'autres pays) portees par zone_port.py
             "AL7P", "AL7J", "ASJE", "APDJ", "APDP", "APDK"}
+# Ou le jeu s'arrete a l'essai de l'utilisateur (page du jeu et « Jeux compatibles ») : (anglais, francais), sans accents
+# (polices du launcher). A enlever quand ce n'est plus vrai.
+STOPS = {
+    "ADAE": ("crashes after the professor's intro, when the game proper begins", "plante apres l'intro du professeur, au passage en jeu"),
+    "IPKE": ("stuck in the professor's intro", "bloque pendant l'intro du professeur"),
+    "ACVE": ("stuck on a cutscene after starting a game", "bloque sur une cinematique apres le debut de partie"),
+    "ANDP": ("crashes after the menu", "plante apres le menu"),
+    "ABHE": ("stuck on the first screens (Sofdec logo)", "bloque aux premiers ecrans (logo Sofdec)"),
+}
 # A augmenter quand le runtime, le traducteur ou les recettes changent : le launcher retelecharge et regenere.
-TOOLCHAIN = 21
+TOOLCHAIN = 22
 # Boite commune (GCC, Python, Capstone) des jeux qui ont leur propre runtime : a augmenter quand elle change.
 COMMON = 2
 # Hote Luau des mods en script (native/luau-host), publie avec la boite a outils.
@@ -109,6 +124,8 @@ def main():
             print(code, project.name, "echec :", e)
             continue
         index[code] = {"status": "ok" if code in PLAYABLE else "experimental", "play": playability(code, runs), **game_state(project, version, game)}
+        if code in STOPS:
+            index[code]["stops"] = {"en": STOPS[code][0], "fr": STOPS[code][1]}
         print(code, project.name, (GAMES / (code + ".json.gz")).stat().st_size // 1024, "Ko")
     # une zone sans rapport de decompilation (projet fait pour le natif) : les chiffres de la version decompilee du jeu
     for code, entry in index.items():
