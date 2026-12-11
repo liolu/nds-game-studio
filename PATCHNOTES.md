@@ -171,6 +171,10 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Changements
 
+- Jeux natifs : une boîte à outils `native-toolchain` posée à côté du launcher sans `index.json` (vieux paquets) n'est
+  plus prise pour la bonne version. Elle compilait les recettes du jour avec le runtime de novembre : des jeux restaient
+  figés au démarrage. Le launcher télécharge maintenant la boîte qu'attend l'index.
+
 - Runtimes : les versions d'autres pays de Lego Star Wars II (Europe, Japon), Pokémon Dash (Europe, Japon, Corée) et
   Les Sims 2 (USA) prennent leur runtime dans leur dossier de liolu/All-nds-decomp-games (`<jeu>/runtime-v1`). Les
   releases attendues dans les dépôts de ces jeux n'avaient jamais été publiées : ces versions ne se téléchargeaient pas.

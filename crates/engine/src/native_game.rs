@@ -679,10 +679,11 @@ pub(crate) fn download(url: &str, to: &Path) -> Result<(), String> {
 fn local_toolchain() -> Option<PathBuf> {
     let exe = std::env::current_exe().unwrap_or_default();
     let beside = exe.parent().unwrap_or(Path::new(".")).join("native-toolchain");
-    // celle à côté de l'exécutable ne sert que si elle a la version de l'index (un index téléchargé peut en demander une plus récente)
+    // celle à côté de l'exécutable ne sert que si elle a la version de l'index (un index téléchargé peut en demander une plus récente) ;
+    // sans index.json, sa version est inconnue (vieux paquets) : elle compilerait les recettes d'aujourd'hui avec un vieux runtime
     let same_version = |dir: &PathBuf| {
         let bundled = std::fs::read(dir.join("native").join("games").join("index.json")).ok().and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok());
-        bundled.is_none_or(|i| i.toolchain == index().toolchain)
+        bundled.is_some_and(|i| i.toolchain == index().toolchain)
     };
     let given = std::env::var_os("NDSGS_TOOLCHAIN_DIR").map(PathBuf::from).filter(|dir| toolchain_python(dir).exists());
     given.or_else(|| Some(beside).filter(|dir| toolchain_python(dir).exists() && same_version(dir)))
