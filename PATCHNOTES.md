@@ -16,6 +16,18 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   instruments, flux STRM, ADX...), les bruitages laissés de côté ; une rom n'est lue qu'à l'ouverture du jukebox,
   et sa liste est gardée (`jukebox/<code>.json`). Choix gardés dans `jukebox.json`. Pas encore de musique pour
   les jeux du moteur Amaze (Lego Star Wars II, Les Sims 2, Spyro) : leur format de musique n'est pas encore lu.
+- **Jukebox façon lecteur de musique** : la page se range comme Spotify. À gauche, votre bibliothèque : le
+  **Mix** (les albums choisis), les **Titres favoris**, vos **playlists perso** (« + Playlist », renommer,
+  supprimer) et un **album par jeu, avec sa jaquette** comme pochette (une mosaïque de 4 jaquettes pour le mix
+  et les playlists). Au milieu, l'album ou la playlist choisi : grande pochette, Lecture, Aléatoire, « Dans le
+  mix », et ses morceaux (étoile pour les favoris, « + » pour ajouter à une ou plusieurs playlists, « x » pour
+  retirer d'une playlist). Cliquer un morceau joue l'album ou la playlist à partir de lui. En bas, le lecteur :
+  pochette et nom du morceau joué, commandes, avancement (temps écoulé / durée), barre de volume (cliquer le pourcentage coupe le son).
+  Un album ouvert hors du mix est lu tout de suite. Le petit lecteur de la barre de gauche montre la jaquette.
+- **Égaliseur de volume** (bouton « Volume égal » du lecteur, actif par défaut) : chaque morceau est mesuré au
+  décodage (puissance moyenne, silences exclus) et ramené au même niveau ; un limiteur doux empêche les morceaux
+  remontés de saturer. Le gain appliqué s'affiche sous le morceau. Changer le réglage reprend le morceau joué au
+  même endroit. Les choix « Favoris seulement » d'avant deviennent la lecture des Titres favoris.
 - **Liste de tous les jeux DS** (bouton « Jeux compatibles » de la vue des jeux) : les 4937 jeux DS et leurs
   6683 versions (zones, révisions, démos). Chaque version est une pastille : verte si elle est jouable, orange si
   elle est expérimentale, grise sinon ; bord doré si elle a des mods ; une version de votre bibliothèque s'ouvre

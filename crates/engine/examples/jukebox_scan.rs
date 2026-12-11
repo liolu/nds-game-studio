@@ -33,11 +33,16 @@ fn main() {
         if tracks.len() > 12 {
             println!("   ... et {} autres", tracks.len() - 12);
         }
-        if let Some(first) = tracks.first() {
+        // Les premiers morceaux décodés, et le gain que leur donne l'égaliseur de volume (JUKEBOX_DECODE=n, 1 par défaut)
+        let decode: usize = std::env::var("JUKEBOX_DECODE").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+        for track in tracks.iter().take(decode) {
             let started = Instant::now();
-            match nds_engine::jukebox::decode_track(path, &first.id) {
-                Ok(wav) => println!("   premier : {} Ko de WAV en {:.1} s", wav.len() / 1024, started.elapsed().as_secs_f32()),
-                Err(e) => println!("   premier : erreur {e}"),
+            match nds_engine::jukebox::decode_track(path, &track.id) {
+                Ok(wav) => {
+                    let gain = nds_engine::jukebox::loudness_gain(&wav).map_or("-".to_string(), |g| format!("{:+.1} dB", nds_engine::jukebox::gain_db(g)));
+                    println!("   {:<32} {} Ko de WAV en {:.1} s, egaliseur {gain}", track.name, wav.len() / 1024, started.elapsed().as_secs_f32());
+                }
+                Err(e) => println!("   {:<32} erreur {e}", track.name),
             }
         }
     }
