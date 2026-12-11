@@ -38,7 +38,7 @@ STOPS = {
     "ABHE": ("stuck on the first screens (Sofdec logo)", "bloque aux premiers ecrans (logo Sofdec)"),
 }
 # A augmenter quand le runtime, le traducteur ou les recettes changent : le launcher retelecharge et regenere.
-TOOLCHAIN = 22
+TOOLCHAIN = 23
 # Boite commune (GCC, Python, Capstone) des jeux qui ont leur propre runtime : a augmenter quand elle change.
 COMMON = 2
 # Hote Luau des mods en script (native/luau-host), publie avec la boite a outils.

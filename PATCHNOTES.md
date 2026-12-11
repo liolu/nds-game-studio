@@ -171,6 +171,9 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Changements
 
+- Jeux natifs : la boîte à outils publiée contient le SDK des mods (`native/sdk`), dont le runtime a besoin. Sans lui,
+  la boîte 22 téléchargée ne compilait aucun jeu (« nds_mod.h: No such file or directory »). Boîte 23.
+
 - Jeux natifs : une boîte à outils `native-toolchain` posée à côté du launcher sans `index.json` (vieux paquets) n'est
   plus prise pour la bonne version. Elle compilait les recettes du jour avec le runtime de novembre : des jeux restaient
   figés au démarrage. Le launcher télécharge maintenant la boîte qu'attend l'index.
