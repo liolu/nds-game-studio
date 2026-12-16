@@ -17,9 +17,9 @@ fn main() {
     run_index(root, &state, fresh);
     let state = state.lock().unwrap();
 
-    let mut text = String::from("coche\tformat\tfichiers\tregardables\tjeux\tessayes\tmontres\texemple\tresultat\techec\n");
+    let mut text = String::from("coche\tformat\tfichiers\tregardables\tresumes\tjeux\tessayes\tmontres\texemple\tresultat\techec\n");
     for (ext, s) in all_formats(&state.stats) {
-        writeln!(text, "{}\t{ext}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", s.check(), s.count, s.viewable, s.games, s.tested, s.shown, s.sample.as_deref().unwrap_or(""), s.result.as_deref().unwrap_or(""), s.failure.as_deref().unwrap_or("")).unwrap();
+        writeln!(text, "{}\t{ext}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", s.check(), s.count, s.viewable, s.summary, s.games, s.tested, s.shown, s.sample.as_deref().unwrap_or(""), s.result.as_deref().unwrap_or(""), s.failure.as_deref().unwrap_or("")).unwrap();
     }
     text.push_str("\njeu\textrait %\tregardable %\tfichiers\tregardables\n");
     let mut labels: Vec<&String> = state.stats.keys().collect();

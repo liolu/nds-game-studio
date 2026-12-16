@@ -208,6 +208,8 @@ pub(crate) struct AssetBrowser {
     text_lines: Vec<String>,
     text_scroll: usize,
     text_font: Option<Handle<Font>>,
+    /// Police avec le coréen (hangul), que n'a pas la police japonaise.
+    korean_font: Option<Handle<Font>>,
     text_shown: Option<(usize, usize)>,
     /// Mode validation (`review`) : le clavier et F6 lui reviennent ; change à chaque aperçu dessiné.
     review: bool,
@@ -314,6 +316,7 @@ impl Default for AssetBrowser {
             text_lines: Vec::new(),
             text_scroll: 0,
             text_font: None,
+            korean_font: None,
             text_shown: None,
             review: false,
             review_unfocused: false,
@@ -1469,13 +1472,21 @@ fn rebuild_menu(mut commands: Commands, mut b: ResMut<AssetBrowser>, mut nodes: 
                     "[x]" => Color::srgb(0.4, 0.85, 0.45),
                     "[~]" => Color::srgb(0.9, 0.75, 0.3),
                     "[!]" => Color::srgb(0.95, 0.4, 0.35),
+                    "[r]" => Color::srgb(0.55, 0.65, 0.9),
                     _ => DIM,
                 };
                 let name = if ext.starts_with('(') { ext.clone() } else { format!(".{ext}") };
                 let all_viewable = stat.viewable == stat.count;
-                rows.push((Some((check, color)), name, vec![stat.count.to_string(), stat.viewable.to_string(), stat.games.to_string()], Pick::Format(ext, all_viewable)));
+                let drawn = stat.viewable - stat.summary.min(stat.viewable);
+                rows.push((Some((check, color)), name, vec![stat.count.to_string(), stat.viewable.to_string(), drawn.to_string(), stat.games.to_string()], Pick::Format(ext, all_viewable)));
             }
-            (vec![tr("files", "fichiers"), tr("viewable", "regardables"), tr("games", "jeux")], tr("[x] viewable   [~] partly   [!] the test failed   [ ] not in the app   ;  click = filter the open game", "[x] regardable   [~] en partie   [!] l'essai a echoue   [ ] pas dans l'app   ;  clic = filtrer le jeu ouvert"))
+            (
+                vec![tr("files", "fichiers"), tr("viewable", "regardables"), tr("drawn", "dessines"), tr("games", "jeux")],
+                tr(
+                    "[x] viewable   [~] partly   [r] summary only (text, bytes)   [!] the test failed   [ ] not in the app   ;  drawn = shown as image, sound or 3D, not as a summary   ;  click = filter the open game",
+                    "[x] regardable   [~] en partie   [r] resume seulement (texte, octets)   [!] l'essai a echoue   [ ] pas dans l'app   ;  dessines = montres en image, son ou 3D, pas en resume   ;  clic = filtrer le jeu ouvert",
+                ),
+            )
         }
     };
     b.menu_len = rows.len();
@@ -1923,12 +1934,24 @@ fn show_preview_text(mut b: ResMut<AssetBrowser>, mut texts: Query<(&mut Text, &
         return;
     }
     b.text_shown = Some(key);
-    if let Some(handle) = &b.text_font {
+    let shown = b.text_lines.iter().skip(b.text_scroll).take(TEXT_ROWS).cloned().collect::<Vec<_>>().join("\n");
+    let korean = shown.chars().any(is_hangul);
+    if let Some(handle) = if korean { b.korean_font.as_ref().or(b.text_font.as_ref()) } else { b.text_font.as_ref() } {
         if font.font != handle.clone().into() {
             font.font = handle.clone().into();
         }
     }
-    text.0 = b.text_lines.iter().skip(b.text_scroll).take(TEXT_ROWS).cloned().collect::<Vec<_>>().join("\n");
+    text.0 = shown;
+}
+
+/// Lettres coréennes : syllabes, jamos et jamos de compatibilité.
+fn is_hangul(c: char) -> bool {
+    matches!(c, '\u{AC00}'..='\u{D7A3}' | '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}')
+}
+
+/// Police avec le coréen : Malgun Gothic (Windows), Apple SD Gothic Neo (macOS).
+fn korean_font(fonts: &mut Assets<Font>) -> Option<Handle<Font>> {
+    crate::launcher::system_font(fonts, &["malgun.ttf", "gulim.ttc"], &["AppleSDGothicNeo.ttc", crate::launcher::ARIAL_UNICODE])
 }
 
 /// Police à chasse fixe avec le japonais, pour les textes des jeux (macOS : le japonais d'abord, sans chasse fixe).
@@ -1981,6 +2004,9 @@ fn render_preview(
     b.text_lines.clear();
     b.text_scroll = 0;
     b.text_shown = None;
+    if b.korean_font.is_none() {
+        b.korean_font = korean_font(&mut fonts);
+    }
     if b.text_font.is_none() {
         b.text_font = preview_font(&mut fonts);
     }

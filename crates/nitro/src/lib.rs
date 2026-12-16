@@ -12,6 +12,9 @@
 
 #![allow(mismatched_lifetime_syntaxes)]
 
+// Les lecteurs propres à un jeu écrivent `nds_nitro::...` : le même fichier se compile dans la crate et seul dans un exemple
+extern crate self as nds_nitro;
+
 #[macro_use]
 extern crate log;
 
@@ -20,6 +23,10 @@ pub mod errors;
 #[macro_use]
 pub mod util;
 pub mod decompress;
+pub mod dementium;
+pub mod disgaea;
+pub mod etrian;
+pub mod fairytail;
 pub mod nds;
 pub mod nitro;
 pub mod primitives;
@@ -27,8 +34,12 @@ pub mod primitives;
 pub mod adx;
 pub mod ahx;
 pub mod amaze;
+pub mod castlevania;
+pub mod childrenofmana;
+pub mod ratatouille;
 pub mod g2d;
 pub mod gx_mesh;
+pub mod harvestmoon;
 pub mod hom;
 pub mod model3d;
 pub mod narc;
@@ -135,6 +146,8 @@ pub enum Kind {
     Compressed,
     /// Mini-rom pour le téléchargement sans fil (`.srl`).
     NestedRom,
+    /// Cellules sans en-tête (`.nce` de `dwc/utility.bin`), dessinées avec les tuiles et la palette voisines.
+    RawCells,
     /// Tuiles, palette, écran bruts, sans en-tête (`.nbfc`, `.nbfp`, `.nbfs`) : reconnus par leur extension.
     RawTiles,
     RawPalette,
@@ -162,6 +175,14 @@ pub enum Kind {
     EmbeddedFs,
     /// Emplacement vide d'une table (quelques octets à zéro).
     EmptySlot,
+    /// Formats propres à un jeu, lus par son module (`castlevania`...) : ce que la fenêtre en montre.
+    HouseImage,
+    HouseFrames,
+    HouseModel,
+    HouseSound,
+    /// Texte lisible (messages, noms) ; `HouseData` : structure en texte, un résumé.
+    HouseText,
+    HouseData,
     /// Données d'un moteur maison sans image ni son (objets, niveaux, tables de `rom.bin`) : leur structure en texte.
     GameData,
     /// Autres fichiers Nitro 3D sans rien à montrer (BTP0, BTA0...).
@@ -213,6 +234,7 @@ impl Kind {
             Kind::RawTiles => "tuiles",
             Kind::RawPalette => "palette",
             Kind::RawScreen => "ecran",
+            Kind::RawCells => "cellules",
             Kind::Script | Kind::EventScript => "script",
             Kind::HomSprite => "sprite",
             Kind::HomModelTextures => "textures 3D",
@@ -221,7 +243,12 @@ impl Kind {
             Kind::TableArchive | Kind::SarArchive | Kind::EmbeddedFs => "archive",
             Kind::OffsetTable => "table",
             Kind::EmptySlot => "vide",
-            Kind::GameData => "donnees",
+            Kind::GameData | Kind::HouseData => "donnees",
+            Kind::HouseImage => "image",
+            Kind::HouseFrames => "animation 2D",
+            Kind::HouseModel => "modele 3D",
+            Kind::HouseSound => "son",
+            Kind::HouseText => "texte",
             Kind::Nitro3dOther => "3D (anim)",
             Kind::Nitro2dOther => "2D (anim)",
             Kind::Other => "",
@@ -229,7 +256,7 @@ impl Kind {
     }
 
     pub fn viewable(self) -> bool {
-        matches!(self, Kind::Model | Kind::Textures | Kind::Palette | Kind::Tiles | Kind::Screen | Kind::Cells | Kind::ModelAnim | Kind::CellAnim | Kind::JCells | Kind::JLayout | Kind::Audio | Kind::AudioBank | Kind::Font | Kind::Messages | Kind::PaletteTiles | Kind::RomImage | Kind::ZImage | Kind::AnmFile | Kind::EngineGeometry | Kind::EngineMesh | Kind::RawTexture | Kind::BsTexture | Kind::Bitmap | Kind::ZipFile | Kind::Video | Kind::Texel | Kind::TextureRef | Kind::EngineBitmap | Kind::PlainText | Kind::Compressed | Kind::NestedRom | Kind::RawTiles | Kind::RawPalette | Kind::RawScreen | Kind::Script | Kind::Sequence | Kind::SequenceArchive | Kind::Instruments | Kind::SoundArchive | Kind::HomSprite | Kind::HomModelTextures | Kind::HomSheet | Kind::SiblingPaletteTiles | Kind::EventScript | Kind::HouseModelAnim | Kind::TableArchive | Kind::SarArchive | Kind::OffsetTable | Kind::EmbeddedFs | Kind::EmptySlot | Kind::GameData | Kind::Nitro3dOther | Kind::RomSprite | Kind::RomBitmap | Kind::RomSound | Kind::ChainSprite | Kind::ChainSpriteTiles | Kind::RomLevelTiles | Kind::NitroArchive | Kind::RelocModule | Kind::TileFont | Kind::LzSprites)
+        matches!(self, Kind::Model | Kind::Textures | Kind::Palette | Kind::Tiles | Kind::Screen | Kind::Cells | Kind::ModelAnim | Kind::CellAnim | Kind::JCells | Kind::JLayout | Kind::Audio | Kind::AudioBank | Kind::Font | Kind::Messages | Kind::PaletteTiles | Kind::RomImage | Kind::ZImage | Kind::AnmFile | Kind::EngineGeometry | Kind::EngineMesh | Kind::RawTexture | Kind::BsTexture | Kind::Bitmap | Kind::ZipFile | Kind::Video | Kind::Texel | Kind::TextureRef | Kind::EngineBitmap | Kind::PlainText | Kind::Compressed | Kind::NestedRom | Kind::RawTiles | Kind::RawPalette | Kind::RawScreen | Kind::RawCells | Kind::Script | Kind::Sequence | Kind::SequenceArchive | Kind::Instruments | Kind::SoundArchive | Kind::HomSprite | Kind::HomModelTextures | Kind::HomSheet | Kind::SiblingPaletteTiles | Kind::EventScript | Kind::HouseModelAnim | Kind::TableArchive | Kind::SarArchive | Kind::OffsetTable | Kind::EmbeddedFs | Kind::EmptySlot | Kind::GameData | Kind::HouseImage | Kind::HouseFrames | Kind::HouseModel | Kind::HouseSound | Kind::HouseText | Kind::HouseData | Kind::Nitro3dOther | Kind::RomSprite | Kind::RomBitmap | Kind::RomSound | Kind::ChainSprite | Kind::ChainSpriteTiles | Kind::RomLevelTiles | Kind::NitroArchive | Kind::RelocModule | Kind::TileFont | Kind::LzSprites)
     }
 }
 

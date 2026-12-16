@@ -114,7 +114,7 @@ pub fn draws_triangles(cmds: &[u8]) -> bool {
 }
 
 /// Le modèle que dessine une liste de commandes GX.
-fn read_commands(cmds: &[u8], texture: Option<Rgba>, name: &str) -> Result<ModelOut> {
+pub fn read_commands(cmds: &[u8], texture: Option<Rgba>, name: &str) -> Result<ModelOut> {
     let (tex_w, tex_h) = texture.as_ref().map_or((1.0, 1.0), |t| (t.width.max(1) as f64, t.height.max(1) as f64));
 
     let mut part = Part { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), colors: Vec::new(), indices: Vec::new(), material: 0, lit: false };

@@ -4631,6 +4631,7 @@ dependencies = [
  "cgmath",
  "image",
  "log",
+ "miniz_oxide 0.8.9",
  "symphonia-bundle-mp3",
  "symphonia-core",
 ]
