@@ -37,6 +37,7 @@ pub mod amaze;
 pub mod castlevania;
 pub mod childrenofmana;
 pub mod ratatouille;
+pub mod ratatouille_hsa;
 pub mod g2d;
 pub mod gx_mesh;
 pub mod harvestmoon;

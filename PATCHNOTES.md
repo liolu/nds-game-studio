@@ -31,8 +31,10 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
     animation qui dessine quelque chose au lieu de « NO DATA ».
   - Ratatouille : textures `.tex` et leurs palettes `.pal`, modèles `.hsg` (aussi ceux à squelette, en pose de
     repos : 168 sur 168), écrans `.brs` (cinématiques, crédits, menus, portraits, astuces, logos : 417 sur 421, dont
-    52 animés) et leurs pinceaux `.bts` (134 sur 134), textes `.ass` / `.bin`, tables `.tc`. Les `.ani`
-    (compression inconnue) et les animations `.hsa` ne sont pas encore lus.
+    52 animés) et leurs pinceaux `.bts` (134 sur 134), animations 2D `.ani` (54 sur 54 : personnages, boutons,
+    logos ; les yeux de Rémy servent aussi de texture à son modèle), animations de squelette `.hsa` jouées sur
+    leur modèle (170 sur 170 : Rémy qui marche, portes, pièges, caisses) avec leurs tables `.hat`, textes
+    `.ass` / `.bin`, tables `.tc`.
   - Fairy Tail : Gekitotsu! Kardia Daiseidou : archives `arcNNdat.bin` découpées (membres déballés et nommés
     `.plt`, `.img`, `.scr`, `.pat`, `.tim`, `.ton`, `.attr`), fonds, images, sprites animés, animations de
     palette, grilles d'attributs, polices 12x12 et 16x16.

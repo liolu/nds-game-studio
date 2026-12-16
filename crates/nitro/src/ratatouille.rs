@@ -1294,3 +1294,318 @@ pub fn render_bts(bts: &[u8], brs: Option<&[u8]>) -> Option<Rgba> {
     }
     Some(img)
 }
+
+// --------------------------------------------------------------------------------------------
+//  Conteneur compressé 0x0b (.ani, .fnt) et animations 2D .ani
+// --------------------------------------------------------------------------------------------
+
+/// Un bloc PalmDoc (méthode 10) : 01-08 = autant d'octets bruts, 09-7f et 00 = l'octet, 80-bf + 1 octet = copie de
+/// `(x & 7) + 3` octets pris `(x >> 3) + longueur` octets en arrière (x = 14 bits), c0-ff = espace + `(b & 0x3f) + 0x41`.
+fn palm_block(src: &[u8], n: usize) -> Option<Vec<u8>> {
+    let mut o = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < src.len() && o.len() < n {
+        let b = src[i];
+        i += 1;
+        match b {
+            0xc0..=0xff => o.extend_from_slice(&[0x20, (b & 0x3f) + 0x41]),
+            0x80..=0xbf => {
+                let x = ((b as usize) << 8 | *src.get(i)? as usize) & 0x3fff;
+                i += 1;
+                let len = (x & 7) + 3;
+                let start = o.len().checked_sub((x >> 3) + len)?;
+                for k in 0..len {
+                    o.push(o[start + k]);
+                }
+            }
+            1..=8 => {
+                o.extend_from_slice(src.get(i..i + b as usize)?);
+                i += b as usize;
+            }
+            _ => o.push(b),
+        }
+    }
+    Some(o)
+}
+
+/// Un bloc d'un octet par case : (u8 répétitions, u8 octets bruts, u8 valeur) puis les octets bruts (méthodes 1 et 2).
+fn rle8_block(src: &[u8], n: usize) -> Option<Vec<u8>> {
+    let mut o = Vec::with_capacity(n);
+    let mut i = 0;
+    while i + 3 <= src.len() && o.len() < n {
+        let (run, raw, v) = (src[i] as usize, src[i + 1] as usize, src[i + 2]);
+        i += 3;
+        o.extend(std::iter::repeat(v).take(run));
+        o.extend_from_slice(src.get(i..i + raw)?);
+        i += raw;
+    }
+    Some(o)
+}
+
+/// Méthode 3 : u16 dont les 2 bits du haut disent 1, 2 ou 3 copies (0, 1, 3) ou « u8 nombre suit » (2) de la
+/// valeur sur 14 bits.
+fn rle16a_block(src: &[u8], n: usize) -> Option<Vec<u8>> {
+    let mut o = Vec::with_capacity(n);
+    let mut i = 0;
+    while i + 2 <= src.len() && o.len() < n {
+        let w = u16_at(src, i)?;
+        i += 2;
+        let v = (w & 0x3fff).to_le_bytes();
+        let count = match w >> 14 {
+            0 => 1,
+            1 => 2,
+            3 => 3,
+            _ => {
+                i += 1;
+                *src.get(i - 1)? as usize
+            }
+        };
+        for _ in 0..count {
+            o.extend_from_slice(&v);
+        }
+    }
+    Some(o)
+}
+
+/// Méthode 5 : (u8 répétitions, u8 mots bruts, u16 valeur) puis les mots bruts de 16 bits.
+fn rle16b_block(src: &[u8], n: usize) -> Option<Vec<u8>> {
+    let mut o = Vec::with_capacity(n);
+    let mut i = 0;
+    while i + 4 <= src.len() && o.len() < n {
+        let (run, raw) = (src[i] as usize, src[i + 1] as usize);
+        let v = [src[i + 2], src[i + 3]];
+        i += 4;
+        for _ in 0..run {
+            o.extend_from_slice(&v);
+        }
+        o.extend_from_slice(src.get(i..i + raw * 2)?);
+        i += raw * 2;
+    }
+    Some(o)
+}
+
+/// Méthode 7 (Huffman) : u16 position des bits (après 4 octets), puis l'arbre en nœuds de 2 octets (valeur,
+/// saut vers les enfants en nœuds ; 0 = feuille), puis les bits, du poids fort au poids faible. Bit 1 = enfant de droite.
+fn huffman_block(src: &[u8], n: usize) -> Option<Vec<u8>> {
+    let bits_at = 4 + u16_at(src, 0)? as usize;
+    let tree = src.get(4..)?;
+    let bits = src.get(bits_at..)?;
+    let mut o = Vec::with_capacity(n);
+    let mut node = 0usize;
+    for bit in 0..bits.len() * 8 {
+        if o.len() >= n {
+            break;
+        }
+        if (bits[bit >> 3] >> (7 - (bit & 7))) & 1 != 0 {
+            node += 2;
+        }
+        let (v, jump) = (*tree.get(node)?, *tree.get(node + 1)? as usize);
+        if jump == 0 {
+            o.push(v);
+            node = 0;
+        } else {
+            node += jump * 2;
+        }
+    }
+    Some(o)
+}
+
+/// Le conteneur compressé des `.ani` et `.fnt` (lu par le jeu en 0x0209dd44) : u8 0x0b (bit 7 : filtre en plus, jamais
+/// vu), u8 ?, u16 taille décompressée / 4 (modulo 256 Kio), puis des blocs : u16 = méthode << 12 | taille, et la
+/// taille en octets. Chaque bloc donne 1024 octets (le dernier, le reste). Méthodes : 0 brut, 1-2 répétitions
+/// d'octets, 3 et 5 répétitions de mots de 16 bits, 7 Huffman, 10 LZ PalmDoc. `None` si ce n'en est pas un.
+pub fn decompress(file: &[u8]) -> Option<Vec<u8>> {
+    if *file.first()? != 0x0b {
+        return None;
+    }
+    // Compte des blocs d'abord : la taille de l'en-tête ne garde que 18 bits
+    let mut blocks = Vec::new();
+    let mut i = 4;
+    while i + 2 <= file.len() {
+        let h = u16_at(file, i)?;
+        let data = file.get(i + 2..i + 2 + (h & 0xfff) as usize)?;
+        blocks.push((h >> 12, data));
+        i += 2 + (h & 0xfff) as usize;
+    }
+    if blocks.is_empty() || i != file.len() {
+        return None;
+    }
+    let mut size = u16_at(file, 2)? as usize * 4;
+    while size <= (blocks.len() - 1) * 1024 {
+        size += 0x40000;
+    }
+    if size > blocks.len() * 1024 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(size);
+    for (method, data) in blocks {
+        let n = (size - out.len()).min(1024);
+        let block = match method {
+            0 => data.get(..n)?.to_vec(),
+            1 | 2 => rle8_block(data, n)?,
+            3 => rle16a_block(data, n)?,
+            5 => rle16b_block(data, n)?,
+            7 => huffman_block(data, n)?,
+            10 => palm_block(data, n)?,
+            _ => return None,
+        };
+        if block.len() < n {
+            return None;
+        }
+        out.extend_from_slice(&block[..n]);
+    }
+    Some(out)
+}
+
+/// Un morceau d'image d'une case `.ani` : position, octets des pixels, format DS, taille.
+struct AniPiece {
+    x: i32,
+    y: i32,
+    offset: usize,
+    format: u32,
+    width: u32,
+    height: u32,
+}
+
+/// Une `.ani` décompressée, ses tables découpées.
+struct Ani {
+    /// (u8 palette, u8 durée, u8 nombre de cases, u16 première case)
+    anims: Vec<(usize, u16, usize, usize)>,
+    /// (nombre de morceaux, premier morceau)
+    cells: Vec<(usize, usize)>,
+    pieces: Vec<AniPiece>,
+    pixels: Vec<u8>,
+    /// Palettes (BGR555 brutes)
+    palettes: Vec<Vec<u8>>,
+    pal_files: (String, String),
+}
+
+fn parse_ani(file: &[u8]) -> Option<Ani> {
+    let d = decompress(file)?;
+    if u32_at(&d, 0)? != 1 {
+        return None;
+    }
+    let h: Vec<usize> = (0..7).map(|k| u32_at(&d, k * 4).map(|v| v as usize)).collect::<Option<_>>()?;
+    let mut p = 28;
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let n = *d.get(p)? as usize;
+        let s = d.get(p + 1..p + 1 + n)?;
+        names.push(String::from_utf8_lossy(s.split(|&c| c == 0).next().unwrap_or(&[])).trim_start_matches('/').to_string());
+        p += 1 + n;
+        p += p & 1;
+    }
+    let base = p + 8;
+    let table = |a: usize, b: usize| d.get(base + a..base + b);
+    let anims = table(h[3], h[4])?.chunks_exact(8).map(|r| (r[1] as usize, r[2] as u16, r[3] as usize, u16::from_le_bytes([r[6], r[7]]) as usize)).collect();
+    let cells = table(h[4], h[5])?.chunks_exact(4).map(|r| (u16::from_le_bytes([r[0], r[1]]) as usize, u16::from_le_bytes([r[2], r[3]]) as usize)).collect();
+    let pieces = table(h[5], h[6])?
+        .chunks_exact(8)
+        .map(|r| {
+            let attr = u16::from_le_bytes([r[6], r[7]]) as u32;
+            AniPiece {
+                x: i16::from_le_bytes([r[0], r[1]]) as i32,
+                y: i16::from_le_bytes([r[2], r[3]]) as i32,
+                offset: ((attr as usize & 15) << 16 | u16::from_le_bytes([r[4], r[5]]) as usize) * 4,
+                format: (attr >> 10) & 7,
+                width: 8 << ((attr >> 7) & 7),
+                height: 8 << ((attr >> 4) & 7),
+            }
+        })
+        .collect();
+    let pal_area = d.get(base + h[2]..)?;
+    let palettes = table(h[6], h[1])?
+        .chunks_exact(4)
+        .filter_map(|r| {
+            let off = u16::from_le_bytes([r[0], r[1]]) as usize * 4;
+            let size = (u16::from_le_bytes([r[2], r[3]]) & 0x3fff) as usize;
+            pal_area.get(off..off + size).map(|s| s.to_vec())
+        })
+        .collect();
+    Some(Ani { anims, cells, pieces, pixels: table(h[1], h[2])?.to_vec(), palettes, pal_files: (names[0].clone(), names.get(1).cloned().unwrap_or_default()) })
+}
+
+impl Ani {
+    fn piece_image(&self, piece: &AniPiece, palette: &Palette) -> Option<Rgba> {
+        let bpp = match piece.format {
+            1 | 4 | 6 => 8,
+            2 => 2,
+            3 => 4,
+            7 => 16,
+            _ => return None,
+        };
+        let size = (piece.width * piece.height * bpp / 8) as usize;
+        let data = self.pixels.get(piece.offset..piece.offset + size)?;
+        render_texel(&Texel::new(piece.format, piece.width, piece.height, data), palette).ok()
+    }
+}
+
+/// Les images d'une animation 2D `.ani` (après [`decompress`]) : u32 1, u32 position des pixels, u32 position des
+/// palettes, 4 u32 positions des tables (toutes comptées depuis la fin des compteurs), 2 noms (u8 longueur, alignés
+/// sur 2 : le `.txs` et le `.pls` où le jeu range ces données), 4 u16 compteurs, puis les tables :
+/// - animations, 8 octets : u8 numéro, u8 palette, u8 durée d'une case (1/60 s), u8 nombre de cases, u8 largeur et
+///   u8 hauteur / 8, u16 première case ;
+/// - cases, 4 octets : u16 nombre de morceaux, u16 premier morceau ;
+/// - morceaux, 8 octets : s16 x, s16 y, u16 position des pixels / 4, u16 (bits 0-3 bits 16-19 de la position,
+///   bits 4-6 hauteur et 7-9 largeur = 8 << n, bits 10-12 format de texture DS) ;
+/// - palettes, 4 octets : u16 position / 4, u16 taille en octets (+ 0x4000 16 couleurs, 0x8000 256 couleurs).
+///
+/// Toutes les cases de toutes les animations, à la suite, chacune avec sa durée. Les données sont dans le fichier :
+/// `loader(chemin)` ne sert que si la palette manque (le `.pls` nommé dans l'en-tête).
+pub fn ani_frames(ani: &[u8], loader: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<(Rgba, u16)>> {
+    let a = parse_ani(ani)?;
+    let fallback = if a.palettes.is_empty() { loader(&a.pal_files.1).map(|p| raw_palette(&p)) } else { None };
+    let mut frames = Vec::new();
+    for &(pal, duration, count, first) in &a.anims {
+        let palette = match a.palettes.get(pal).or(a.palettes.first()) {
+            Some(p) => raw_palette(p),
+            None => fallback.clone()?,
+        };
+        let cells: Vec<&(usize, usize)> = (first..first + count).filter_map(|c| a.cells.get(c)).collect();
+        // Cadre commun : tous les morceaux de toutes les cases de l'animation
+        let (mut x0, mut y0, mut x1, mut y1) = (0i32, 0i32, 1i32, 1i32);
+        for &&(n, start) in &cells {
+            for p in a.pieces.get(start..start + n)? {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x + p.width as i32);
+                y1 = y1.max(p.y + p.height as i32);
+            }
+        }
+        let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+        if w > 1024 || h > 1024 {
+            return None;
+        }
+        for &&(n, start) in &cells {
+            let mut img = Rgba { width: w, height: h, data: vec![0; (w * h * 4) as usize] };
+            // Le premier morceau est devant : on dessine du dernier au premier
+            for p in a.pieces.get(start..start + n)?.iter().rev() {
+                let Some(src) = a.piece_image(p, &palette) else { continue };
+                for sy in 0..src.height {
+                    for sx in 0..src.width {
+                        let si = ((sy * src.width + sx) * 4) as usize;
+                        if src.data[si + 3] == 0 {
+                            continue;
+                        }
+                        let (dx, dy) = ((p.x - x0) as u32 + sx, (p.y - y0) as u32 + sy);
+                        let di = ((dy * w + dx) * 4) as usize;
+                        img.data[di..di + 4].copy_from_slice(&src.data[si..si + 4]);
+                    }
+                }
+            }
+            frames.push((img, duration.max(1)));
+        }
+    }
+    if frames.is_empty() {
+        None
+    } else {
+        Some(frames)
+    }
+}
+
+/// La texture d'un matériau animé de `.hsg` (nœud de type 10, nom de `.ani`) : la première image de l'animation.
+/// Dans le `texture_of(tex, pal)` de [`read_hsg`], si `tex` finit par `.ani` (alors `pal` est vide), lire ce fichier
+/// du même dossier et renvoyer `ani_texture(octets)`.
+pub fn ani_texture(ani: &[u8]) -> Option<Rgba> {
+    ani_frames(ani, &|_| None)?.into_iter().next().map(|(img, _)| img)
+}

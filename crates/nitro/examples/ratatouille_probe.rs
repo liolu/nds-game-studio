@@ -152,6 +152,9 @@ fn main() {
             }
             let model = ratatouille::read_hsg(b, p, |tex, pal| {
                 let t = by_path.get(&format!("{d}/{tex}").to_lowercase())?;
+                if tex.to_lowercase().ends_with(".ani") {
+                    return ratatouille::ani_texture(t);
+                }
                 let pl = by_path.get(&format!("{d}/{pal}").to_lowercase()).copied();
                 ratatouille::render_tex(t, pl)
             });
@@ -182,7 +185,13 @@ fn main() {
         println!("   a os : {}", skin_imgs.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(" | "));
         let big: Vec<(String, Rgba)> = hsgs.iter().filter(|(p, _)| p.contains("remy.hsg") || p.contains("sack.hsg") || p.contains("cheese.hsg") || p.contains("gas_trap.hsg")).filter_map(|(p, b)| {
             let d = dir(p);
-            let m = ratatouille::read_hsg(b, p, |tex, pal| ratatouille::render_tex(by_path.get(&format!("{d}/{tex}").to_lowercase())?, by_path.get(&format!("{d}/{pal}").to_lowercase()).copied()))?;
+            let m = ratatouille::read_hsg(b, p, |tex, pal| {
+                let t = by_path.get(&format!("{d}/{tex}").to_lowercase())?;
+                if tex.to_lowercase().ends_with(".ani") {
+                    return ratatouille::ani_texture(t);
+                }
+                ratatouille::render_tex(t, by_path.get(&format!("{d}/{pal}").to_lowercase()).copied())
+            })?;
             Some((p.to_string(), nds_nitro::model3d::render_thumbnail(&m, None, m.min, m.max, 400)))
         }).collect();
         save(&out.join("hsg_big.png"), &sheet(&big, 400, 2));
@@ -255,6 +264,35 @@ fn main() {
         for (i, chunk) in imgs.chunks(24).enumerate().take(3) {
             save(&out.join(format!("bts_{i}.png")), &sheet(chunk, 256, 6));
         }
+    }
+
+    // .ani (+ .fnt : même conteneur)
+    if filter.is_empty() || filter == "ani" {
+        let anis = list("ani");
+        let (mut ok, mut errs, mut firsts, mut all) = (0, Vec::new(), Vec::new(), Vec::new());
+        for (p, b) in &anis {
+            let loader = |q: &str| by_path.get(&q.to_lowercase()).map(|x| x.to_vec());
+            match ratatouille::ani_frames(b, &loader) {
+                Some(frames) => {
+                    ok += 1;
+                    let durs: Vec<u16> = frames.iter().map(|f| f.1).collect();
+                    println!("   {p}: {} images {}x{} durées {:?}", frames.len(), frames[0].0.width, frames[0].0.height, &durs[..durs.len().min(6)]);
+                    firsts.push((p.to_string(), frames[0].0.clone()));
+                    for (i, (img, _)) in frames.into_iter().enumerate().take(40) {
+                        all.push((format!("{p} {i}"), img));
+                    }
+                }
+                None => errs.push(format!("{p} (décompressé : {:?})", ratatouille::decompress(b).map(|d| d.len()))),
+            }
+        }
+        report("ani", anis.len(), ok, &errs);
+        save(&out.join("ani_first.png"), &sheet(&firsts, 128, 8));
+        for (i, chunk) in all.chunks(48).enumerate() {
+            save(&out.join(format!("ani_all_{i}.png")), &sheet(chunk, 128, 8));
+        }
+        let fnts = list("fnt");
+        let okf = fnts.iter().filter(|(_, b)| ratatouille::decompress(b).is_some()).count();
+        report("fnt (décompression)", fnts.len(), okf, &[]);
     }
 
     // Textes

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nds_nitro::{castlevania, childrenofmana as com, decompress_any, dementium as dem, disgaea as dsg, etrian, fairytail as ft, harvestmoon as hm, ratatouille as rat, Kind};
+use nds_nitro::{castlevania, childrenofmana as com, decompress_any, dementium as dem, disgaea as dsg, etrian, fairytail as ft, harvestmoon as hm, ratatouille as rat, ratatouille_hsa as hsa, Kind};
 
 use super::{read_entry, sheet_wide, Choices, Decoded, Entry};
 use crate::i18n::{t, tr};
@@ -144,6 +144,8 @@ pub fn classify(code: &str, rom: &[u8], entries: &mut Vec<Entry>) {
                 "pal" if ratatouille_texture(&e.path, &textures).is_some() => Kind::HouseImage,
                 "hsg" => Kind::HouseModel,
                 "brs" | "bts" => Kind::HouseImage,
+                "ani" | "hsa" => Kind::HouseFrames,
+                "hat" => Kind::HouseText,
                 "ass" => Kind::HouseText,
                 "tc" => Kind::HouseData,
                 "bin" if read_entry(e).ok().and_then(|b| rat::strtab_text(&b)).is_some() => Kind::HouseText,
@@ -381,7 +383,8 @@ fn ratatouille_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Dec
             let name = path.rsplit('/').next().unwrap_or(path);
             let mut textured = 0;
             let model = rat::read_hsg(bytes, name, |tex, pal| {
-                let image = rat::render_tex(&get(&format!("{dir}/{tex}"))?, get(&format!("{dir}/{pal}")).as_deref());
+                // Une texture animée (.ani) : sa première image
+                let image = if tex.to_lowercase().ends_with(".ani") { rat::ani_texture(&get(&format!("{dir}/{tex}"))?) } else { rat::render_tex(&get(&format!("{dir}/{tex}"))?, get(&format!("{dir}/{pal}")).as_deref()) };
                 textured += usize::from(image.is_some());
                 image
             })
@@ -406,6 +409,23 @@ fn ratatouille_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Dec
             let rgba = rat::render_bts(bytes, brs.as_deref()).ok_or(tr("this brush bank is not read yet", "cette reserve de pinceaux n'est pas encore lue"))?;
             let grey = if brs.is_none() { tr(", no screen uses it here: grey", ", aucun ecran ne s'en sert ici : gris") } else { "" };
             Ok(Decoded::Image { info: t!("brushes (64x64 pieces of screens){grey}", "pinceaux (morceaux d'ecran 64x64){grey}"), rgba })
+        }
+        "hsa" => {
+            let paths: Vec<&str> = entries.iter().filter(|e| e.member.is_none() && e.dir == entry.dir).map(|e| e.path.as_str()).collect();
+            let (hat_path, hsg_path) = hsa::hsa_companions(path, &paths, |p| get(p)).ok_or(tr("no .hat lists this animation", "aucun .hat ne liste cette animation"))?;
+            let (hat, hsg) = (get(&hat_path).unwrap_or_default(), get(&hsg_path).ok_or(tr("its model (.hsg) is missing", "son modele (.hsg) est absent"))?);
+            let name = hsg_path.rsplit('/').next().unwrap_or(&hsg_path).to_string();
+            let frames = hsa::hsa_frames(bytes, &hat, &hsg, &name, |tex, pal| {
+                if tex.to_lowercase().ends_with(".ani") { rat::ani_texture(&get(&format!("{dir}/{tex}"))?) } else { rat::render_tex(&get(&format!("{dir}/{tex}"))?, get(&format!("{dir}/{pal}")).as_deref()) }
+            }, 256)
+            .filter(|f| !f.is_empty())
+            .ok_or(tr("unreadable animation", "animation illisible"))?;
+            Ok(Decoded::Frames { info: t!("skeleton animation of {}, {} images", "animation de squelette de {}, {} images", name, frames.len()), frames })
+        }
+        "hat" => text(hsa::hat_text(bytes), tr("list of a model's animations and bones", "liste des animations et des os d'un modele").into()),
+        "ani" => {
+            let frames = rat::ani_frames(bytes, &|p: &str| get(p)).filter(|f| !f.is_empty()).ok_or(tr("unreadable animation", "animation illisible"))?;
+            Ok(Decoded::Frames { info: t!("2D animation, {} images", "animation 2D, {} images", frames.len()), frames })
         }
         "ass" => text(rat::ass_text(bytes), tr("list of the level's assets", "liste des ressources du niveau").into()),
         "tc" => text(rat::tc_text(bytes), tr("collision: its counts (tables not decoded)", "collision : ses comptes (tables non decodees)").into()),
