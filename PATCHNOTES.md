@@ -7,6 +7,51 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Ajouts
 
+- **Assets (F6) : les formats maison de 10 jeux se regardent** (avant : octets bruts, bruit ou image vide). Chaque
+  lecteur ne sert qu'à son jeu, reconnu par le code de la rom ; les autres jeux ne changent pas.
+  - Harvest Moon DS : sprites des personnages et animaux animés, visages, images des paquets `cons_obj` /
+    `sconmap`, listes de sons et textes d'objets. Le joueur (`boy.bin`), les bâtiments de la ferme (`farm_build`) et
+    les fonds photo de `cons_bg` sont en couleur. Les 78 cartes de `map.bin` se dessinent (couleurs de la saison) ;
+    rivières, chemins d'hiver, herbe et sols intérieurs ont leurs vraies couleurs. Écrans titre (logos, panneaux de langue), les
+    20 chaînes de `television.bin`, polices de `font.bin`, `mapextra.bin` (clôtures, outils, couleurs des
+    arbres), bandeaux « You win! » / « Bust! » de `cons_bg` et palettes de `farm_build` se regardent aussi.
+  - Castlevania: Order of Ecclesia : pages graphiques (`sc`, `sc2`, `bc`), sprites animés (`so`), squelettes des
+    boss (`.jnt`, articulations seules). Les palettes des menus, portraits, cartes, écrans-titre, objets et
+    cinématiques sont retrouvées dans les tables du jeu (liste d'ennemis et icônes d'objets avec leur bonne
+    couleur, nuages animés, salles de test) : 54 pages sur 2 154 restent grises (avant : 432), surtout les
+    vignettes d'ennemis `f_rire` : ce sont des restes de Portrait of Ruin que le jeu ne charge jamais et dont les
+    palettes ne sont pas dans la rom. Dracula n'a plus de zones magenta et 14 sprites d'ennemis qui sortaient vides
+    se dessinent. Les pages en lignes (menus, boutique, carte) ne
+    sortent plus en rayures.
+  - Children of Mana : textures `.ntft` / `.nst`, effets `.npap`, et animations `.nsbtp`, `.nsbma`, `.nsbva` jouées
+    sur leur modèle.
+  - Dementium II : textures `.tex` (aussi celles des mini-roms de langue `.srl`), modèles `.msh`, niveaux `.scn`,
+    collisions `.col`, animations `.anm` jouées sur leur modèle, animations 2D `.msa`, défilements `.uva` en texte.
+  - Disgaea DS : archives `.dat` découpées en leurs fichiers (avec leurs noms), images `.imy`, décors `.mpb`,
+    personnages `.amd` + `.amt` animés, tables de sons `.tbl`, tables du jeu et textes, palettes `chclut.bin`.
+    Les personnages tiennent leurs armes (`chtex.bin`) et montrent leurs effets ; on ouvre sur la première
+    animation qui dessine quelque chose au lieu de « NO DATA ».
+  - Ratatouille : textures `.tex` et leurs palettes `.pal`, modèles `.hsg` (aussi ceux à squelette, en pose de
+    repos : 168 sur 168), écrans `.brs` (cinématiques, crédits, menus, portraits, astuces, logos : 417 sur 421, dont
+    52 animés) et leurs pinceaux `.bts` (134 sur 134), animations 2D `.ani` (54 sur 54 : personnages, boutons,
+    logos ; les yeux de Rémy servent aussi de texture à son modèle), animations de squelette `.hsa` jouées sur
+    leur modèle (170 sur 170 : Rémy qui marche, portes, pièges, caisses) avec leurs tables `.hat`, polices `.fnt`
+    et leurs tuiles `.sts` (4 sur 4), écrans de cuisine et du menu principal remis dans le bon ordre, textes
+    `.ass` / `.bin`, tables `.tc`.
+  - Fairy Tail : Gekitotsu! Kardia Daiseidou : archives `arcNNdat.bin` découpées (membres déballés et nommés
+    `.plt`, `.img`, `.scr`, `.pat`, `.tim`, `.ton`, `.attr`), fonds, images, sprites animés, animations de
+    palette, grilles d'attributs, polices 12x12 et 16x16.
+  - Etrian Odyssey III : `Target.bin` découpé en ses 7 644 fichiers avec leurs vrais noms et dossiers (lus dans
+    `Target.ndx` et `Target.idx`, qui se lisent aussi en texte) ; les paquets `.nsdat` donnent leurs modèles 3D et
+    animations.
+  - Call of Duty: Modern Warfare 3 - Defiance (et les autres jeux) : les cellules `.nce` sans en-tête Nitro se
+    dessinent avec leurs tuiles `.ncg` et leur palette `.ncl`.
+  - Une mini-rom `.srl` sans icône montre son nom, son code et la liste de ses fichiers au lieu d'une image vide.
+  - Les messages `.bmg` en coréen s'affichent avec une police coréenne (Malgun Gothic) au lieu de carrés.
+  - Les sons `.strm` dont la dernière voix finit au ras du fichier (Harvest Moon : `GC_MINKA2.strm`) ne durent
+    plus « 0,0 s ».
+- **Bouton Formats** : nouvelle colonne « dessinés » (fichiers vraiment montrés en image, son, 3D ou texte) et
+  marque **[r]** pour un format qui ne donne qu'un résumé (tables, données) ; une légende explique les deux.
 - **Runtime natif : plus de jeux qui démarrent** (essais sans fenêtre, pas encore à l'écran par un joueur, ni
   sauvegarde ni son) : Pokémon Diamant USA et HeartGold USA (intro jusqu'aux scènes de la ville), Pokémon Noir et
   Noir 2 (intro), Advance Wars: Days of Ruin USA (écran-titre puis intro), Dragon Quest Monsters Joker 2

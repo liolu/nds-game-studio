@@ -22,11 +22,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::{t, tr};
 
+/// Formats propres à un jeu (choisis par son code)
+#[path = "asset_house.rs"]
+mod house;
+
 #[path = "game_params.rs"]
 pub mod game_params;
 
 /// À changer quand le calcul change : l'index gardé est alors refait.
-const INDEX_VERSION: u32 = 16;
+const INDEX_VERSION: u32 = 17;
 const BIG_FILE: usize = 4 << 20;
 
 /// Une rom du dossier `rom` du launcher.
@@ -110,7 +114,7 @@ fn plain_title(title: &str, internal_name: &str) -> String {
     plain
 }
 
-fn stem_of(path: &str) -> String {
+pub(crate) fn stem_of(path: &str) -> String {
     let name = path.rsplit(['/', '#']).next().unwrap_or(path);
     name.split('.').next().unwrap_or(name).to_lowercase()
 }
@@ -296,6 +300,7 @@ pub fn scan(rom_path: &Path) -> Vec<Entry> {
     }
     entries.extend(rom_bin);
     let code = rom.get(0x0C..0x10).map(String::from_utf8_lossy).unwrap_or_default();
+    house::classify(&code, &rom, &mut entries);
     let params = game_params::for_game(&code);
     if !params.is_empty() {
         for e in &mut entries {
@@ -427,7 +432,7 @@ fn table_members(bytes: &[u8]) -> Vec<(usize, usize)> {
 }
 
 /// Les fichiers bruts n'ont pas de signature : on se fie à leur extension.
-fn by_extension(kind: Kind, name: &str) -> Kind {
+pub(crate) fn by_extension(kind: Kind, name: &str) -> Kind {
     if kind != Kind::Other {
         return kind;
     }
@@ -441,6 +446,7 @@ fn by_extension(kind: Kind, name: &str) -> Kind {
         Some("z") => Kind::ZImage,
         Some("anm") => Kind::AnmFile,
         Some("nbfs" | "nsc" | "scr") => Kind::RawScreen,
+        Some("nce") => Kind::RawCells,
         Some("adx") => Kind::Audio,
         Some("txt" | "ini" | "itx" | "csv" | "xml" | "cfg") => Kind::PlainText,
         Some("lz" | "cat") => Kind::Compressed,
@@ -1025,6 +1031,23 @@ fn rom_bin_single(bytes: &[u8]) -> Option<(Kind, &'static str)> {
 
 /// Une mini-rom sous un autre nom que `.srl` (`child.bin` des Simpsons) : un code de jeu lisible, le code ARM9 et le NitroFS
 /// dans le fichier.
+/// L'en-tête d'une mini-rom en texte : nom interne, code, programmes ARM9/ARM7, puis les fichiers de son NitroFS.
+fn nested_rom_lines(rom: &[u8]) -> Vec<String> {
+    let text = |a: usize, b: usize| rom.get(a..b).map(|s| String::from_utf8_lossy(s).trim_end_matches('\0').trim().to_string()).unwrap_or_default();
+    let u32_at = |at: usize| rom.get(at..at + 4).map_or(0, |s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+    let mut lines = vec![
+        t!("Internal name: {}", "Nom interne : {}", text(0, 12)),
+        t!("Game code: {}   maker: {}", "Code du jeu : {}   editeur : {}", text(12, 16), text(16, 18)),
+        t!("ARM9 program: {} bytes, loaded at {:08X}", "Programme ARM9 : {} octets, charge a {:08X}", u32_at(0x2C), u32_at(0x28)),
+        t!("ARM7 program: {} bytes, loaded at {:08X}", "Programme ARM7 : {} octets, charge a {:08X}", u32_at(0x3C), u32_at(0x38)),
+    ];
+    let files = nitrofs::read(rom).unwrap_or_default();
+    lines.push(String::new());
+    lines.push(t!("{} files:", "{} fichiers :", files.len()));
+    lines.extend(files.iter().map(|f| format!("  {:<48} {}", f.path, size_text(f.end - f.start))));
+    lines
+}
+
 fn looks_like_rom(data: &[u8]) -> bool {
     let field = |at: usize| data.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize);
     let (Some(arm9), Some(names), Some(fat)) = (field(0x20), field(0x40), field(0x48)) else { return false };
@@ -1204,6 +1227,25 @@ fn models_for_animation(entries: &[Entry], sel: usize) -> Vec<usize> {
 const MAX_EXTRA_BONES: usize = 3;
 
 /// Les fichiers devinés pour montrer `sel`.
+/// Les noms des tuiles et palettes d'une cellule de `dwc/utility.bin` : `ebMain.nce` (langue e, écran b) prend
+/// `ebObjMain.ncg`, et la palette des OBJ de son écran, propre à la langue (`jbObjMain.ncl`) ou commune (`ybObjMain.ncl`,
+/// `xtObjMain.ncl`).
+fn raw_cells_names(entry: &Entry, ext: &str) -> Vec<String> {
+    let name = entry.short_name();
+    let Some(base) = name.strip_suffix(".nce").and_then(|n| n.strip_suffix("Main")) else { return Vec::new() };
+    let screen: String = base.chars().skip(1).take(1).collect();
+    let mut names = vec![format!("{base}ObjMain.{ext}")];
+    names.extend(["y", "x", "j"].iter().map(|lang| format!("{lang}{screen}ObjMain.{ext}")));
+    names
+}
+
+/// La liste avec d'abord les fichiers nommés, dans l'ordre des noms.
+fn by_name_first(entries: &[Entry], _sel: usize, mut list: Vec<usize>, names: &[String]) -> Vec<usize> {
+    let rank = |i: &usize| names.iter().position(|n| entries[*i].short_name().eq_ignore_ascii_case(n)).unwrap_or(names.len());
+    list.sort_by_key(rank);
+    list
+}
+
 pub fn choices_for(entries: &[Entry], sel: usize) -> Choices {
     let kind = entries[sel].kind;
     let mut c = Choices::default();
@@ -1249,6 +1291,10 @@ pub fn choices_for(entries: &[Entry], sel: usize) -> Choices {
                 nitro_palettes(entries, sel, &mut c);
             }
             c.width = c.options.width.unwrap_or(0);
+        }
+        Kind::RawCells => {
+            c.tiles = by_name_first(entries, sel, companions(entries, sel, &[Kind::RawTiles]), &raw_cells_names(&entries[sel], "ncg"));
+            c.palettes = by_name_first(entries, sel, companions(entries, sel, &[Kind::RawPalette]), &raw_cells_names(&entries[sel], "ncl"));
         }
         Kind::RawScreen => {
             c.options = game_options(&entries[sel]);
@@ -1717,8 +1763,12 @@ fn decode_inner(entries: &[Entry], sel: usize, c: &mut Choices) -> Result<Decode
         },
         Kind::NestedRom => {
             let info = crate::library::read_rom_bytes(&entries[sel].path, &bytes)?;
-            let rgba = if info.icon.is_empty() { Rgba { width: 1, height: 1, data: vec![0; 4] } } else { Rgba { width: 32, height: 32, data: info.icon.clone() } };
-            Ok(Decoded::Image { rgba, info: format!("{}  -  {}  -  {}", info.title.replace('\n', " "), info.publisher, info.code) })
+            if !info.icon.is_empty() {
+                let rgba = Rgba { width: 32, height: 32, data: info.icon.clone() };
+                return Ok(Decoded::Image { rgba, info: format!("{}  -  {}  -  {}", info.title.replace('\n', " "), info.publisher, info.code) });
+            }
+            // Sans icône (mini-rom du téléchargement sans fil, `child.srl` de l'écran Wi-Fi) : son en-tête et ses fichiers
+            Ok(Decoded::Text { lines: nested_rom_lines(&bytes), info: tr("DS program without an icon: its header and files", "Programme DS sans icone : son en-tete et ses fichiers").into() })
         }
         Kind::EngineGeometry | Kind::EngineMesh => {
             let name = entries[sel].path.rsplit('/').next().unwrap_or("").to_string();
@@ -1896,6 +1946,19 @@ fn decode_inner(entries: &[Entry], sel: usize, c: &mut Choices) -> Result<Decode
             let p = g2d::raw_palette(&decompress_any(&bytes).unwrap_or_else(|| bytes.clone()));
             Ok(Decoded::Image { rgba: p.swatches(), info: t!("{} colors", "{} couleurs", p.colors.len()) })
         }
+        Kind::HouseImage | Kind::HouseFrames | Kind::HouseModel | Kind::HouseSound | Kind::HouseText | Kind::HouseData => house::decode(entries, sel, c, &bytes),
+        Kind::RawCells => {
+            let cells = g2d::read_raw_cells(&unpacked(&bytes)).map_err(|e| e.to_string())?;
+            let tiles_bytes = unpacked(&load(&c.tiles, c.tile)?.ok_or(tr("no tile file (.ncg) found", "aucun fichier de tuiles (.ncg) trouve"))?);
+            let palette = load(&c.palettes, c.palette)?.map(|p| g2d::raw_palette(&unpacked(&p)));
+            // La profondeur est celle des OBJ : la palette de 256 couleurs sert en 16 banques de 16
+            let tiles = g2d::raw_tiles_bpp(&tiles_bytes, cells.cells.iter().flatten().any(|o| o.bpp8));
+            let palette = palette.unwrap_or_else(|| grey_palette(&tiles));
+            c.cells = cells.cells.len();
+            c.cell = c.cell.min(c.cells.saturating_sub(1));
+            let objs = cells.cells.get(c.cell).map_or(0, |o| o.len());
+            Ok(Decoded::Image { rgba: g2d::render_cell(&cells, c.cell, &tiles, &palette), info: t!("{} cells ({objs} OBJ)", "{} cellules ({objs} OBJ)", cells.cells.len()) })
+        }
         Kind::RawTiles | Kind::RawScreen => {
             // Les tuiles codées d'un sprite de rom.bin : celles de sa première image
             let rom_bin = entries[sel].rom_index.is_some();
@@ -2070,6 +2133,9 @@ pub struct FormatStat {
     /// Fichiers essayés : décodés avec le code de l'aperçu, et ceux qui ont donné quelque chose.
     pub tested: usize,
     pub shown: usize,
+    /// Fichiers regardables que la fenêtre ne montre qu'en résumé (texte, octets) : pas encore dessinés, joués ni lus.
+    #[serde(default)]
+    pub summary: usize,
     /// Un fichier du format (chemin) et ce que donne l'essai.
     pub sample: Option<String>,
     pub result: Option<String>,
@@ -2078,13 +2144,16 @@ pub struct FormatStat {
 }
 
 impl FormatStat {
-    /// Coche : `[x]` tout est regardable, `[~]` une partie, `[!]` l'essai a échoué, `[ ]` non.
+    /// Coche : `[x]` tout est regardable, `[~]` une partie, `[r]` seulement en résumé (texte, octets), `[!]` l'essai a
+    /// échoué, `[ ]` non.
     pub fn check(&self) -> &'static str {
         if self.viewable == 0 {
             "[ ]"
         } else if self.shown == 0 {
             "[!]"
-        } else if self.viewable == self.count && self.shown == self.tested {
+        } else if self.summary == self.viewable {
+            "[r]"
+        } else if self.viewable == self.count && self.shown == self.tested && self.summary == 0 {
             "[x]"
         } else {
             "[~]"
@@ -2101,6 +2170,7 @@ impl FormatStat {
         self.viewable += other.viewable;
         self.tested += other.tested;
         self.shown += other.shown;
+        self.summary += other.summary;
         self.games += 1;
         if self.failure.is_none() {
             self.failure = other.failure.as_ref().map(|failure| format!("{label} : {failure}"));
@@ -2196,6 +2266,12 @@ fn try_show(entries: &[Entry], sel: usize) -> Result<String, String> {
     }
 }
 
+/// Les sortes que la fenêtre sait ouvrir mais ne montre qu'en résumé (structure en texte, octets, liste de valeurs) :
+/// le menu des formats les distingue de celles qui sont vraiment dessinées, jouées ou lues.
+pub fn summary_only(kind: Kind) -> bool {
+    matches!(kind, Kind::GameData | Kind::HouseData | Kind::Nitro3dOther | Kind::AnmFile | Kind::HouseModelAnim | Kind::RelocModule | Kind::Compressed | Kind::OffsetTable)
+}
+
 fn is_media(entry: &Entry) -> bool {
     let name = entry.path.to_lowercase();
     let ext = entry.format();
@@ -2232,6 +2308,7 @@ pub fn game_stats(rom: &Path) -> GameStats {
         format.count += 1;
         if e.kind.viewable() || parsed_archive {
             format.viewable += 1;
+            format.summary += usize::from(summary_only(e.kind));
             if format.tested == 0 {
                 format.tested = 1;
                 match try_show(&entries, i) {

@@ -434,29 +434,57 @@ pub fn read_cells(file: &[u8]) -> Result<Cells> {
         let at = cells_off + c * cell_size;
         let n = u16_at(b, at)? as usize;
         let first = u32_at(b, at + 4)? as usize;
-        let mut objs = Vec::with_capacity(n);
-        for o in 0..n {
-            let p = objs_off + first + o * 6;
-            let (a0, a1, a2) = (u16_at(b, p)?, u16_at(b, p + 2)?, u16_at(b, p + 4)?);
-            let shape = ((a0 >> 14) & 3) as usize;
-            let size = ((a1 >> 14) & 3) as usize;
-            let (width, height) = OBJ_SIZES[shape.min(2)][size];
-            let affine = a0 & 0x100 != 0;
-            objs.push(Obj {
-                x: ((a1 & 0x1FF) as i32) << 23 >> 23,
-                y: (a0 & 0xFF) as i8 as i32,
-                width,
-                height,
-                tile: (a2 & 0x3FF) as u32,
-                bank: (a2 >> 12) as u32,
-                hflip: !affine && a1 & 0x1000 != 0,
-                vflip: !affine && a1 & 0x2000 != 0,
-                bpp8: a0 & 0x2000 != 0,
-            });
-        }
-        cells.push(objs);
+        cells.push(read_objs(b, objs_off + first, n)?);
     }
     Ok(Cells { cells, mapping, sizes: Vec::new() })
+}
+
+/// `n` OBJ de 6 octets (attributs 0, 1 et 2 de la DS) à partir de `at`.
+fn read_objs(b: &[u8], at: usize, n: usize) -> Result<Vec<Obj>> {
+    let mut objs = Vec::with_capacity(n);
+    for o in 0..n {
+        let p = at + o * 6;
+        let (a0, a1, a2) = (u16_at(b, p)?, u16_at(b, p + 2)?, u16_at(b, p + 4)?);
+        let shape = ((a0 >> 14) & 3) as usize;
+        let size = ((a1 >> 14) & 3) as usize;
+        let (width, height) = OBJ_SIZES[shape.min(2)][size];
+        let affine = a0 & 0x100 != 0;
+        objs.push(Obj {
+            x: ((a1 & 0x1FF) as i32) << 23 >> 23,
+            y: (a0 & 0xFF) as i8 as i32,
+            width,
+            height,
+            tile: (a2 & 0x3FF) as u32,
+            bank: (a2 >> 12) as u32,
+            hflip: !affine && a1 & 0x1000 != 0,
+            vflip: !affine && a1 & 0x2000 != 0,
+            bpp8: a0 & 0x2000 != 0,
+        });
+    }
+    Ok(objs)
+}
+
+/// Cellules sans en-tête (`.nce` de `dwc/utility.bin`, l'écran de connexion Wi-Fi de Nintendo que beaucoup de jeux
+/// embarquent), une fois décompressées : une fiche de 8 octets par cellule (u16 nombre d'OBJ, u16 attributs, u32 position
+/// de ses OBJ depuis le début du fichier), puis les OBJ de 6 octets. La première fiche pointe juste après la table, ce qui
+/// donne le nombre de cellules. Tuiles en 1D 128 Ko (vu à l'œil : un OBJ de 64x64 en 4 bpp avance de 16 n°).
+pub fn read_raw_cells(file: &[u8]) -> Result<Cells> {
+    let table_end = u32_at(file, 4)? as usize;
+    if table_end < 8 || table_end % 8 != 0 || table_end > file.len() {
+        bail!("pas une table de cellules");
+    }
+    let count = table_end / 8;
+    let mut cells = Vec::with_capacity(count);
+    for c in 0..count {
+        let at = c * 8;
+        let n = u16_at(file, at)? as usize;
+        let first = u32_at(file, at + 4)? as usize;
+        if n > 128 || first < table_end || first + n * 6 > file.len() {
+            bail!("cellule {} hors du fichier", c);
+        }
+        cells.push(read_objs(file, first, n)?);
+    }
+    Ok(Cells { cells, mapping: 2, sizes: Vec::new() })
 }
 
 /// Une cellule (les OBJ du premier au dernier sont dessinés du dessus au dessous) ;
