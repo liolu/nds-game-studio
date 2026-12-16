@@ -142,7 +142,7 @@ fn main() {
             match harvestmoon::map_image(&f, i, &ground, &extra) {
                 Some(img) => {
                     ok += 1;
-                    if [0, 1, 4, 5, 8, 10, 20, 47, 72, 79, 83].contains(&i) {
+                    if [0, 1, 4, 5, 8, 10, 20, 45, 47, 72, 74, 77, 79, 83].contains(&i) {
                         save(out, &format!("map_{i}"), &img);
                     }
                     if small.len() < 40 && img.width <= 400 {

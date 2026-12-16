@@ -198,8 +198,10 @@ fn main() {
 
     // .brs + .bts
     if filter.is_empty() || filter == "brs" {
-        let brss = list("brs");
+        let only = std::env::var("BRS_ONLY").unwrap_or_default();
+        let brss: Vec<_> = list("brs").into_iter().filter(|(p, _)| p.contains(&only)).collect();
         let (mut ok, mut errs, mut imgs) = (0, Vec::new(), Vec::new());
+        let (mut anim_files, mut anim_frames) = (0, Vec::new());
         let mut bts_pal: HashMap<String, &[u8]> = HashMap::new();
         for (p, b) in &brss {
             let cands = ratatouille::brs_tiles_paths(p, b);
@@ -207,8 +209,18 @@ fn main() {
             match found {
                 Some((tp, t)) => {
                     bts_pal.entry(tp.to_lowercase()).or_insert(b);
+                    if let Some(frames) = ratatouille::brs_frames(b, t) {
+                        anim_files += 1;
+                        if anim_frames.len() < 48 {
+                            println!("   anim {p}: {} images", frames.len());
+                            anim_frames.extend(frames.into_iter().take(12).enumerate().map(|(i, (img, _))| (format!("{p}#{i}"), img)));
+                        }
+                    }
                     match ratatouille::render_brs(b, t) {
                         Some(img) => {
+                            if !only.is_empty() {
+                                save(&out.join(format!("one_{}.png", p.replace('/', "_"))), &img);
+                            }
                             ok += 1;
                             imgs.push((p.to_string(), img));
                         }
@@ -219,6 +231,10 @@ fn main() {
             }
         }
         report("brs", brss.len(), ok, &errs);
+        println!("   brs animes : {anim_files}");
+        for (i, chunk) in anim_frames.chunks(24).enumerate() {
+            save(&out.join(format!("brs_anim_{i}.png")), &sheet(chunk, 256, 6));
+        }
         for (i, chunk) in imgs.chunks(24).enumerate() {
             save(&out.join(format!("brs_{i}.png")), &sheet(chunk, 256, 6));
             println!("   brs_{i}.png: {}", chunk.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(" "));

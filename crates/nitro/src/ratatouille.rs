@@ -324,7 +324,7 @@ impl<'a> HsgReader<'a> {
         });
         *o = end;
         if skinned {
-            // u16 nombre d'os, leurs noms (case 1, 2...), puis 4 octets
+            // u16 nombre d'os, leurs noms (case 1, 2...)
             let count = u16_at(b, *o)?;
             *o += 2;
             let mut slots = Vec::new();
@@ -333,7 +333,15 @@ impl<'a> HsgReader<'a> {
                 let m = self.bones.iter().find(|(n, _)| *n == bone).map(|(_, m)| *m).unwrap_or(IDENTITY);
                 slots.push(m);
             }
-            *o += 4;
+            // u16 nombre d'enregistrements (u8, 4 x i32, u8, 4 x i32, u8, u8 n, n x u16 : sans doute des volumes
+            // liés aux os, non lus), puis u16
+            let records = u16_at(b, *o).unwrap_or(0);
+            *o += 2;
+            for _ in 0..records {
+                let n = *b.get(*o + 35)? as usize;
+                *o += 36 + n * 2;
+            }
+            *o = (*o + 2).min(b.len());
             self.meshes.last_mut()?.bones = slots;
         }
         Some(())
@@ -341,7 +349,7 @@ impl<'a> HsgReader<'a> {
 
     fn node(&mut self, o: &mut usize, material: &(String, String, u8), matrix: &[[f32; 3]; 4]) -> Option<()> {
         self.depth += 1;
-        if self.depth > 64 {
+        if self.depth > 400 {
             return None;
         }
         let b = self.b;
@@ -376,7 +384,9 @@ impl<'a> HsgReader<'a> {
             6 => {
                 let _name = self.string(o)?;
                 *o += 4;
-                self.node(o, &material, &matrix)?;
+                if *o < b.len() {
+                    self.node(o, &material, &matrix)?;
+                }
                 self.depth -= 1;
                 return Some(());
             }
@@ -423,10 +433,20 @@ impl<'a> HsgReader<'a> {
             _ => return None,
         }
         *o += 2;
+        if *o >= b.len() {
+            // Dernier nœud du fichier sans nom ni enfants
+            *o = b.len();
+            self.depth -= 1;
+            return Some(());
+        }
         let _name = self.string(o)?;
         let children = u16_at(b, *o)?;
         *o += 2;
         for _ in 0..children {
+            // Certaines scènes à os s'arrêtent avant le dernier enfant annoncé : fin du fichier = fin de l'arbre
+            if *o >= b.len() {
+                break;
+            }
             self.node(o, &material, &matrix)?;
         }
         self.depth -= 1;
@@ -443,7 +463,11 @@ impl<'a> HsgReader<'a> {
 ///   défilement), u8 alpha, puis u16, nom, u16 enfants, enfants (les maillages qui l'utilisent) ;
 /// - 3 maillage : nom, demi-taille et centre (6 x i32), bloc `0a 04 00` de 24 octets, boîte (6 x i32, ±8),
 ///   u32 nombre de mots, display list GX (sans enfants) ; 9 = maillage avec son propre `.tex`/`.pal` après le nom ;
-/// - 6 : nom, 4 octets, un seul enfant. 5 (maillage à os), 8 et 10 ne sont pas lus : on garde ce qui précède.
+/// - 6 : nom, 4 octets, un seul enfant (absent en fin de fichier) ; 5 maillage à os : nom, 6 x i32, puis comme 3,
+///   puis u16 nombre d'os + noms, u16 nombre d'enregistrements (36 octets + u16 x n, n à l'octet 35), u16 ;
+///   8 : 8 octets ; 10 : texture animée `.ani` (nom + u16). Un arbre peut s'arrêter en fin de fichier avant le
+///   dernier enfant annoncé.
+///
 /// Renvoie les maillages lus et `true` si tout le fichier a été lu.
 pub fn hsg_meshes(file: &[u8]) -> (Vec<HsgMesh>, bool) {
     let mut r = HsgReader { b: file, meshes: Vec::new(), depth: 0, bones: Vec::new() };
@@ -807,15 +831,27 @@ pub fn tc_text(file: &[u8]) -> Option<Vec<String>> {
 //  Images en « brosses » : .bts (tuiles + brosses) et .brs (plan d'écran)
 // --------------------------------------------------------------------------------------------
 
-/// Les tuiles et brosses d'un `.bts`.
-struct Bts {
+/// Un bloc de tuiles d'un `.bts`.
+struct TileBlock {
     /// 4 bits par point (palettes de 16 couleurs dans le fichier) ; sinon 8 bits (palette dans le `.brs`).
     bpp4: bool,
     tiles: Vec<u8>,
-    tile_offsets: Vec<u32>,
-    /// Numéro de palette de chaque tuile (4 bits seulement).
+    offsets: Vec<u32>,
+}
+
+/// Les tuiles et brosses d'un `.bts`.
+struct Bts {
+    /// Type 1 : un bloc 8 bits ; type 4 : un bloc 4 bits ; type 5 : un bloc 8 bits puis un bloc 4 bits.
+    blocks: Vec<TileBlock>,
+    /// Numéro de palette de chaque tuile du bloc 4 bits.
     tile_palette: Vec<u8>,
     palettes: Vec<[u8; 4]>,
+    /// Cases animées : valeurs de toutes les images, début de chaque case, animation de chaque case.
+    anim_values: Vec<u16>,
+    anim_start: Vec<u16>,
+    anim_of: Vec<u8>,
+    /// Animations : nombre d'images et nom.
+    anims: Vec<(usize, String)>,
     /// Jeux de brosses : données (mots) et position (en mots) de chaque brosse.
     sets: Vec<(Vec<u8>, Vec<u16>)>,
 }
@@ -825,38 +861,85 @@ fn bgr555(c: u16) -> [u8; 4] {
     [f(c), f(c >> 5), f(c >> 10), 255]
 }
 
-fn parse_bts(b: &[u8]) -> Option<Bts> {
-    let kind = u32_at(b, 0)?;
-    let size = u32_at(b, 4)? as usize;
-    let tiles = b.get(8..8usize.checked_add(size)?)?.to_vec();
-    let mut o = 8 + size;
+fn tile_block(b: &[u8], o: usize, bpp4: bool) -> Option<(TileBlock, usize)> {
+    let size = u32_at(b, o)? as usize;
+    let tiles = b.get(o + 4..(o + 4).checked_add(size)?)?.to_vec();
+    let o = o + 4 + size;
     let count = u32_at(b, o)? as usize;
     if count > 65536 {
         return None;
     }
-    let tile_offsets: Vec<u32> = (0..count).map(|i| u32_at(b, o + 4 + i * 4)).collect::<Option<_>>()?;
-    o += 4 + count * 4;
+    let offsets: Vec<u32> = (0..count).map(|i| u32_at(b, o + 4 + i * 4)).collect::<Option<_>>()?;
+    Some((TileBlock { bpp4, tiles, offsets }, o + 4 + count * 4))
+}
+
+/// u32 nombre + u16 valeurs, puis alignement 4.
+fn u16_list(b: &[u8], o: usize) -> Option<(Vec<u16>, usize)> {
+    let n = u32_at(b, o)? as usize;
+    if n > 1 << 20 {
+        return None;
+    }
+    let v: Vec<u16> = (0..n).map(|i| u16_at(b, o + 4 + i * 2)).collect::<Option<_>>()?;
+    Some((v, (o + 4 + n * 2 + 3) & !3))
+}
+
+fn parse_bts(b: &[u8]) -> Option<Bts> {
+    let kind = u32_at(b, 0)?;
+    if !matches!(kind, 1 | 4 | 5) {
+        return None;
+    }
+    let (first, mut o) = tile_block(b, 4, kind == 4)?;
+    let mut blocks = vec![first];
+    if kind == 5 {
+        // 3 mots (nuls), puis le bloc 4 bits
+        let (second, next) = tile_block(b, o + 12, true)?;
+        blocks.push(second);
+        o = next;
+    }
     let (mut tile_palette, mut palettes) = (Vec::new(), Vec::new());
-    match kind {
-        1 => o += 16,
-        4 => {
-            let n = u32_at(b, o)? as usize;
-            tile_palette = b.get(o + 4..o + 4 + n)?.to_vec();
-            o = (o + 4 + n + 3) & !3;
-            let np = u32_at(b, o)? as usize;
-            if np > 64 {
-                return None;
-            }
-            o += 4;
-            for i in 0..np * 16 {
-                palettes.push(bgr555(u16_at(b, o + i * 2)?));
-            }
-            o += np * 32 + 20;
+    if kind != 1 {
+        let n = u32_at(b, o)? as usize;
+        tile_palette = b.get(o + 4..o + 4 + n)?.to_vec();
+        o = (o + 4 + n + 3) & !3;
+        let np = u32_at(b, o)? as usize;
+        if np > 64 {
+            return None;
         }
-        _ => return None,
+        o += 4;
+        for i in 0..np * 16 {
+            palettes.push(bgr555(u16_at(b, o + i * 2)?));
+        }
+        // palettes, puis un mot (nul)
+        o += np * 32 + 4;
+    }
+    // Cases animées : valeurs (u16), début de chaque case (u16), animation de chaque case (u8)
+    let (anim_values, next) = u16_list(b, o)?;
+    let (anim_start, next) = u16_list(b, next)?;
+    let n = u32_at(b, next)? as usize;
+    let anim_of = b.get(next + 4..next + 4 + n)?.to_vec();
+    o = (next + 4 + n + 3) & !3;
+    // Animations : u32 nombre, (u32 images, u32 255, u32 numéro, u32 position du nom) ; u32 taille + noms
+    let na = u32_at(b, o)? as usize;
+    if na > 4096 {
+        return None;
+    }
+    o += 4;
+    let mut anims = Vec::new();
+    let heads: Vec<(usize, usize)> =
+        (0..na).map(|i| Some((u32_at(b, o + i * 16)? as usize, u32_at(b, o + i * 16 + 12)? as usize))).collect::<Option<_>>()?;
+    o += na * 16;
+    if na > 0 {
+        let size = u32_at(b, o)? as usize;
+        let names = b.get(o + 4..o + 4 + size)?;
+        for (frames, at) in heads {
+            let s = names.get(at..).unwrap_or(&[]);
+            let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+            anims.push((frames, String::from_utf8_lossy(&s[..end]).into_owned()));
+        }
+        o = (o + 4 + size + 3) & !3;
     }
     let mut sets = Vec::new();
-    // Deux jeux de brosses (le 3e, s'il existe, est ignoré)
+    // Deux jeux de brosses (le 3e, vide, est ignoré)
     while sets.len() < 2 && o + 8 <= b.len() {
         let set = (|| {
             let words = u32_at(b, o)? as usize;
@@ -876,7 +959,7 @@ fn parse_bts(b: &[u8]) -> Option<Bts> {
     if sets.is_empty() {
         return None;
     }
-    Some(Bts { bpp4: kind == 4, tiles, tile_offsets, tile_palette, palettes, sets })
+    Some(Bts { blocks, tile_palette, palettes, anim_values, anim_start, anim_of, anims, sets })
 }
 
 /// Bit `k` (0..63) d'un masque de deux mots : chaque mot est lu du bit 31 au bit 0.
@@ -885,23 +968,51 @@ fn mask_bit(b: &[u8], at: usize, k: usize) -> Option<bool> {
 }
 
 impl Bts {
-    /// Les 64 points d'une tuile : index de couleur (0 = transparent ; en 4 bits, palette * 16 + couleur).
-    fn tile(&self, i: usize) -> Option<[u16; 64]> {
-        let o = *self.tile_offsets.get(i)? as usize * 4;
-        let d = &self.tiles;
-        let mut out = [0u16; 64];
-        if self.bpp4 {
+    /// Une case de brosse : `v` = tuile * 4 + retournements (bit 0 horizontal, bit 1 vertical) ; bits 13-15 = 7 :
+    /// case animée n° `v & 0x1fff` (valeur de l'image `frame`).
+    fn resolve(&self, v: u16, frame: usize) -> Option<u16> {
+        if v >> 13 != 7 {
+            return Some(v);
+        }
+        let n = (v & 0x1fff) as usize;
+        let start = *self.anim_start.get(n)? as usize;
+        let frames = self.anim_frames(n).max(1);
+        let r = *self.anim_values.get(start + frame % frames)?;
+        (r >> 13 != 7).then_some(r)
+    }
+
+    /// Nombre d'images de la case animée `n`.
+    fn anim_frames(&self, n: usize) -> usize {
+        if let Some((f, _)) = self.anim_of.get(n).and_then(|&a| self.anims.get(a as usize)) {
+            return *f;
+        }
+        let start = self.anim_start.get(n).copied().unwrap_or(0) as usize;
+        let end = self.anim_start.get(n + 1).map(|&e| e as usize).unwrap_or(self.anim_values.len());
+        end.saturating_sub(start)
+    }
+
+    /// Les 64 points d'une tuile (couleur, alpha 0 = transparent).
+    fn tile(&self, v: u16, palette: Option<&[[u8; 4]]>) -> Option<[[u8; 4]; 64]> {
+        // Type 5 : le bloc 8 bits sert aux `.brs` qui ont une palette, le bloc 4 bits aux autres
+        let i = (v & 0x7fff) as usize >> 2;
+        let block = if palette.is_none() && self.blocks.len() > 1 { self.blocks.get(1)? } else { self.blocks.first()? };
+        let o = *block.offsets.get(i)? as usize * 4;
+        let d = &block.tiles;
+        let mut out = [[0u8; 4]; 64];
+        if block.bpp4 {
             // Masque d'un mot pour 32 octets (2 points par octet) ; bit à 1 = même octet que le précédent
             let mask = u32_at(d, o)?;
-            let pal = *self.tile_palette.get(i).unwrap_or(&0) as u16 * 16;
+            let pal = *self.tile_palette.get(i).unwrap_or(&0) as usize * 16;
             let (mut p, mut prev) = (o + 4, 0u8);
             for k in 0..32 {
                 if (mask >> (31 - k)) & 1 == 0 {
                     prev = *d.get(p)?;
                     p += 1;
                 }
-                for (n, v) in [prev & 15, prev >> 4].into_iter().enumerate() {
-                    out[k * 2 + n] = if v == 0 { 0 } else { pal + v as u16 };
+                for (n, c) in [prev & 15, prev >> 4].into_iter().enumerate() {
+                    if c != 0 {
+                        out[k * 2 + n] = self.palettes.get(pal + c as usize).copied().unwrap_or([c * 17, c * 17, c * 17, 255]);
+                    }
                 }
             }
         } else {
@@ -912,14 +1023,15 @@ impl Bts {
                     prev = *d.get(p)?;
                     p += 1;
                 }
-                *px = prev as u16;
+                if prev != 0 {
+                    *px = palette.and_then(|p| p.get(prev as usize)).copied().unwrap_or([prev, prev, prev, 255]);
+                }
             }
         }
         Some(out)
     }
 
-    /// Les 64 cases (8 x 8 tuiles) d'une brosse : u16 tuile * 4 + retournement (bit 0 horizontal, bit 1 vertical),
-    /// `None` = vide. Le 2e jeu range ses cases colonne par colonne.
+    /// Les 64 cases (8 x 8 tuiles) d'une brosse, `None` = vide. Le 2e jeu range ses cases colonne par colonne.
     fn brush(&self, set: usize, i: usize) -> Option<[Option<u16>; 64]> {
         let (data, offs) = self.sets.get(set)?;
         let o = *offs.get(i)? as usize * 4;
@@ -936,20 +1048,28 @@ impl Bts {
         Some(out)
     }
 
-    fn draw_brush(&self, set: usize, i: usize, mirror: bool, colors: &[[u8; 4]], img: &mut Rgba, x0: usize, y0: usize) -> Option<()> {
+    /// Nombre d'images d'une brosse (1 si elle n'a pas de case animée).
+    fn brush_frames(&self, set: usize, i: usize) -> usize {
+        let Some(b) = self.brush(set, i) else { return 1 };
+        b.iter().flatten().filter(|&&v| v >> 13 == 7).map(|&v| self.anim_frames((v & 0x1fff) as usize)).max().unwrap_or(1).max(1)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_brush(&self, set: usize, i: usize, mirror: bool, frame: usize, palette: Option<&[[u8; 4]]>, img: &mut Rgba, x0: usize, y0: usize) -> Option<()> {
         let brush = self.brush(set, i)?;
         let w = img.width as usize;
         for (k, e) in brush.iter().enumerate() {
             let Some(e) = *e else { continue };
-            let Some(px) = self.tile(e as usize >> 2) else { continue };
+            let Some(e) = self.resolve(e, frame) else { continue };
+            let Some(px) = self.tile(e, palette) else { continue };
             let (mut cx, cy) = (k % 8, k / 8);
             let mut hf = e & 1 != 0;
             if mirror {
                 cx = 7 - cx;
                 hf = !hf;
             }
-            for (q, &c) in px.iter().enumerate() {
-                if c == 0 {
+            for (q, c) in px.iter().enumerate() {
+                if c[3] == 0 {
                     continue;
                 }
                 let (mut x, mut y) = (q % 8, q / 8);
@@ -963,9 +1083,8 @@ impl Bts {
                 if px >= w || py >= img.height as usize {
                     continue;
                 }
-                let color = colors.get(c as usize).copied().unwrap_or([c as u8, c as u8, c as u8, 255]);
                 let at = (py * w + px) * 4;
-                img.data[at..at + 4].copy_from_slice(&color);
+                img.data[at..at + 4].copy_from_slice(c);
             }
         }
         Some(())
@@ -1019,7 +1138,7 @@ fn brs_cells(brs: &Brs) -> Option<Vec<Option<(usize, usize, bool)>>> {
         while raw.len() < total && p + 4 <= s.len() {
             let (run, lit, value) = (s[p] as usize, s[p + 1] as usize, u16_at(s, p + 2)? as u32);
             p += 4;
-            raw.extend(std::iter::repeat(value).take(run));
+            raw.extend(std::iter::repeat_n(value, run));
             for _ in 0..lit {
                 raw.push(u16_at(s, p)? as u32);
                 p += 2;
@@ -1033,7 +1152,7 @@ fn brs_cells(brs: &Brs) -> Option<Vec<Option<(usize, usize, bool)>>> {
             if v & 0x8000 != 0 {
                 let n = *s.get(p)? as usize;
                 p += 1;
-                raw.extend(std::iter::repeat(v & 0x7fff).take(n));
+                raw.extend(std::iter::repeat_n(v & 0x7fff, n));
             } else if v & 0x4000 != 0 {
                 raw.push(v & 0x3fff);
                 raw.push((v & 0x3fff) | 0x10000);
@@ -1055,9 +1174,10 @@ fn brs_cells(brs: &Brs) -> Option<Vec<Option<(usize, usize, bool)>>> {
                     let (set, i) = ((v >> 15 & 1) as usize, (v & 0x7fff) as usize);
                     (set != 0 || i != 0).then_some((set, i, mirror))
                 } else if wide {
-                    // Variante 0x83 : u8 brosse, bit 10 = 2e jeu (supposé)
+                    // Variante 0x83 : u8 brosse, bit 8 = 1er jeu, bit 10 = 2e jeu (sans l'un ni l'autre : vide) ;
+                    // le bit 9 n'est pas compris (la ligne du milieu de CreditPage14Brs reste fausse)
                     let (set, i) = ((v >> 10 & 1) as usize, (v & 0xff) as usize);
-                    (v & 0x3fff != 0).then_some((set, i, mirror))
+                    (v & 0x500 != 0).then_some((set, i, mirror))
                 } else {
                     (v != 0).then_some((0, (v & 0x3fff) as usize, mirror))
                 }
@@ -1097,9 +1217,12 @@ pub fn brs_tiles_paths(brs_path: &str, brs: &[u8]) -> Vec<String> {
 /// valeurs, u16 valeur répétée, valeurs u16) ; bit 15 d'une valeur = 2e jeu de brosses. Sans le drapeau 4 : u16,
 /// bit 15 = répéter la valeur (u8 fois), bit 14 = deux cases.
 ///
-/// `.bts` : u32 1 (8 bits par point) ou 4 (4 bits), u32 taille des tuiles, tuiles, u32 nombre, positions u32 (en
-/// mots) ; en 4 bits : u32 n + n octets (palette de chaque tuile), u32 nombre de palettes de 16 couleurs, couleurs,
-/// 20 octets ; en 8 bits : 16 octets. Puis des jeux de brosses : u32 mots, données, u32 nombre, positions u16.
+/// `.bts` : u32 type 1 (8 bits par point), 4 (4 bits) ou 5 (les deux) ; bloc de tuiles = u32 taille, tuiles,
+/// u32 nombre, positions u32 (en mots) ; le type 5 a un bloc 8 bits, 3 mots nuls, puis un bloc 4 bits (le bloc 8 bits
+/// sert aux `.brs` qui ont une palette, le bloc 4 bits aux autres). Types 4 et 5 : u32 n + n octets (palette de
+/// chaque tuile 4 bits), u32 nombre de palettes de 16 couleurs, couleurs, u32 (0). Puis les cases animées (voir
+/// [`brs_frames`] ; quatre mots nuls s'il n'y en a pas) et des jeux de brosses : u32 mots, données, u32 nombre,
+/// positions u16.
 /// Une tuile 8 x 8 = masque (2 mots lus du bit 31 au bit 0 ; 1 = même valeur que la précédente) puis les valeurs
 /// (8 bits : un point ; 4 bits : masque d'un mot sur 32 octets de 2 points). Une brosse 64 x 64 points = masque de
 /// la même façon sur 8 x 8 cases, valeurs u16 = tuile * 4 + retournements ; le 2e jeu range les cases par colonnes.
@@ -1107,7 +1230,11 @@ pub fn brs_tiles_paths(brs_path: &str, brs: &[u8]) -> Vec<String> {
 pub fn render_brs(brs: &[u8], bts: &[u8]) -> Option<Rgba> {
     let h = parse_brs(brs)?;
     let t = parse_bts(bts)?;
-    let cells = brs_cells(&h)?;
+    draw_brs(&h, &t, 0)
+}
+
+fn draw_brs(h: &Brs, t: &Bts, frame: usize) -> Option<Rgba> {
+    let cells = brs_cells(h)?;
     let (mut w, mut hh) = (0, 0);
     for (i, c) in cells.iter().enumerate() {
         if c.is_some() {
@@ -1118,12 +1245,12 @@ pub fn render_brs(brs: &[u8], bts: &[u8]) -> Option<Rgba> {
     if w == 0 {
         return None;
     }
-    let colors = brush_colors(&h.palette, &t);
+    let palette = h.palette.as_deref();
     let mut img = Rgba { width: (w * 64) as u32, height: (hh * 64) as u32, data: vec![0; w * hh * 64 * 64 * 4] };
     let mut drawn = 0;
     for (i, c) in cells.iter().enumerate() {
         if let Some((set, b, mirror)) = *c {
-            if t.draw_brush(set, b, mirror, &colors, &mut img, (i % h.width) * 64, (i / h.width) * 64).is_some() {
+            if t.draw_brush(set, b, mirror, frame, palette, &mut img, (i % h.width) * 64, (i / h.width) * 64).is_some() {
                 drawn += 1;
             }
         }
@@ -1131,14 +1258,22 @@ pub fn render_brs(brs: &[u8], bts: &[u8]) -> Option<Rgba> {
     (drawn > 0).then_some(img)
 }
 
-fn brush_colors(palette: &Option<Vec<[u8; 4]>>, t: &Bts) -> Vec<[u8; 4]> {
-    if t.bpp4 && !t.palettes.is_empty() {
-        return t.palettes.clone();
+/// Les images d'un `.brs` dont des brosses ont des cases animées (personnages des écrans de chargement et de
+/// cuisine) : une image par pas d'animation, durée 6/60 s (supposée) ; `None` si rien n'est animé.
+///
+/// Dans le `.bts`, après les palettes : u32 nombre + valeurs u16 de toutes les images, u32 nombre + début (u16)
+/// de chaque case animée, u32 nombre + n° d'animation (u8) de chaque case, puis u32 nombre d'animations et pour
+/// chacune u32 images, u32 255, u32 numéro, u32 position du nom, puis u32 taille + noms. Une case de brosse dont
+/// les bits 13-15 valent 7 désigne la case animée n° `v & 0x1fff`.
+pub fn brs_frames(brs: &[u8], bts: &[u8]) -> Option<Vec<(Rgba, u16)>> {
+    let h = parse_brs(brs)?;
+    let t = parse_bts(bts)?;
+    let cells = brs_cells(&h)?;
+    let frames = cells.iter().flatten().map(|&(s, b, _)| t.brush_frames(s, b)).max().unwrap_or(1);
+    if frames < 2 {
+        return None;
     }
-    match palette {
-        Some(p) => p.clone(),
-        None => (0..256).map(|i| [i as u8, i as u8, i as u8, 255]).collect(),
-    }
+    (0..frames.min(256)).map(|f| draw_brs(&h, &t, f).map(|img| (img, 6))).collect()
 }
 
 /// Toutes les brosses d'un `.bts` côte à côte (8 par ligne), avec la palette du `.brs` qui l'utilise (8 bits ; un
@@ -1146,7 +1281,6 @@ fn brush_colors(palette: &Option<Vec<[u8; 4]>>, t: &Bts) -> Vec<[u8; 4]> {
 pub fn render_bts(bts: &[u8], brs: Option<&[u8]>) -> Option<Rgba> {
     let t = parse_bts(bts)?;
     let palette = brs.and_then(parse_brs).and_then(|h| h.palette);
-    let colors = brush_colors(&palette, &t);
     let list: Vec<(usize, usize)> = t.sets.iter().enumerate().take(2).flat_map(|(s, (_, offs))| (0..offs.len()).map(move |i| (s, i))).filter(|&(s, i)| s > 0 || i > 0).collect();
     if list.is_empty() {
         return None;
@@ -1156,7 +1290,7 @@ pub fn render_bts(bts: &[u8], brs: Option<&[u8]>) -> Option<Rgba> {
     let (w, h) = (cols * 66, rows * 66);
     let mut img = Rgba { width: w as u32, height: h as u32, data: vec![0; w * h * 4] };
     for (n, &(s, i)) in list.iter().enumerate() {
-        t.draw_brush(s, i, false, &colors, &mut img, (n % cols) * 66, (n / cols) * 66);
+        t.draw_brush(s, i, false, 0, palette.as_deref(), &mut img, (n % cols) * 66, (n / cols) * 66);
     }
     Some(img)
 }

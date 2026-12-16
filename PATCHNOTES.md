@@ -12,12 +12,15 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   - Harvest Moon DS : sprites des personnages et animaux animés, visages, images des paquets `cons_obj` /
     `sconmap`, listes de sons et textes d'objets. Le joueur (`boy.bin`), les bâtiments de la ferme (`farm_build`) et
     les fonds photo de `cons_bg` sont en couleur. Les 78 cartes de `map.bin` se dessinent (couleurs de la saison) ;
-    l'eau animée par le jeu reste vide et quelques sols intérieurs ont de fausses couleurs. `title.bin`,
-    `mapextra.bin`, `television.bin`, `font.bin` et 4 éléments de `cons_bg` ne sont pas encore lus.
+    l'eau des rivières, que le jeu colore en jouant, reste vide. Écrans titre (logos, panneaux de langue), les
+    20 chaînes de `television.bin`, polices de `font.bin`, `mapextra.bin` (clôtures, outils, couleurs des
+    arbres), bandeaux « You win! » / « Bust! » de `cons_bg` et palettes de `farm_build` se regardent aussi.
   - Castlevania: Order of Ecclesia : pages graphiques (`sc`, `sc2`, `bc`), sprites animés (`so`), squelettes des
     boss (`.jnt`, articulations seules). Les palettes des menus, portraits, cartes, écrans-titre, objets et
-    cinématiques sont retrouvées dans les tables du jeu : 110 pages sur 2 154 restent grises (avant : 432), surtout
-    les vignettes d'ennemis `f_rire` et les nuages `f_mkum`.
+    cinématiques sont retrouvées dans les tables du jeu (liste d'ennemis et icônes d'objets avec leur bonne
+    couleur, nuages animés, salles de test) : 54 pages sur 2 154 restent grises (avant : 432), surtout les
+    vignettes d'ennemis `f_rire`, que le jeu ne charge jamais. Les pages en lignes (menus, boutique, carte) ne
+    sortent plus en rayures.
   - Children of Mana : textures `.ntft` / `.nst`, effets `.npap`, et animations `.nsbtp`, `.nsbma`, `.nsbva` jouées
     sur leur modèle.
   - Dementium II : textures `.tex` (aussi celles des mini-roms de langue `.srl`), modèles `.msh`, niveaux `.scn`,
@@ -27,9 +30,9 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
     Les personnages tiennent leurs armes (`chtex.bin`) et montrent leurs effets ; on ouvre sur la première
     animation qui dessine quelque chose au lieu de « NO DATA ».
   - Ratatouille : textures `.tex` et leurs palettes `.pal`, modèles `.hsg` (aussi ceux à squelette, en pose de
-    repos : 167 sur 168), écrans `.brs` (cinématiques, crédits, menus, portraits, astuces : 218 sur 421) et leurs
-    pinceaux `.bts`, textes `.ass` / `.bin`, tables `.tc`. Les `.ani` (compression inconnue) et les écrans du menu
-    principal ne sont pas encore lus.
+    repos : 168 sur 168), écrans `.brs` (cinématiques, crédits, menus, portraits, astuces, logos : 417 sur 421, dont
+    52 animés) et leurs pinceaux `.bts` (134 sur 134), textes `.ass` / `.bin`, tables `.tc`. Les `.ani`
+    (compression inconnue) et les animations `.hsa` ne sont pas encore lus.
   - Fairy Tail : Gekitotsu! Kardia Daiseidou : archives `arcNNdat.bin` découpées (membres déballés et nommés
     `.plt`, `.img`, `.scr`, `.pat`, `.tim`, `.ton`, `.attr`), fonds, images, sprites animés, animations de
     palette, grilles d'attributs, polices 12x12 et 16x16.

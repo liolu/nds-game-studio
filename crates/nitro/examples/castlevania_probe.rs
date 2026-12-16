@@ -117,7 +117,10 @@ fn main() {
     std::fs::write(format!("{out}/palsrc.txt"), srcs.join("\n")).ok();
     let mut nos: Vec<&String> = idx.sprites.iter().filter(|(_, l)| l.colors.is_none()).map(|(p, _)| p).collect();
     nos.sort();
-    std::fs::write(format!("{out}/sprite_nopal.txt"), nos.iter().map(|p| format!("{p} {:?}", idx.sprites[p.as_str()].pages)).collect::<Vec<_>>().join("\n")).ok();
+    let mut ss: Vec<String> = idx.sprites.iter().map(|(p, l)| format!("{p} {} {:?}", l.source, l.colors.as_ref().map(|c| c.len()))).collect();
+    ss.sort();
+    std::fs::write(format!("{out}/spritesrc.txt"), ss.join("\n")).ok();
+    std::fs::write(format!("{out}/sprite_nopal.txt"),nos.iter().map(|p| format!("{p} {:?}", idx.sprites[p.as_str()].pages)).collect::<Vec<_>>().join("\n")).ok();
 
     // sprites
     let (mut n, mut ok, mut linked, mut withpal) = (0, 0, 0, 0);

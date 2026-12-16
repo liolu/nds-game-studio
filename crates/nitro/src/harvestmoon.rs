@@ -453,8 +453,14 @@ pub fn face_images(file: &[u8], index: usize) -> Option<Vec<Rgba>> {
 
 /// Les éléments d'un paquet : table d'u32 au début (adresses dans le fichier, la première donne le nombre) ; chaque
 /// élément commence par sa propre table d'u32 (adresses dans le fichier des parties, la dernière = fin), suivie des
-/// parties. Rend pour chaque élément la liste (début, fin) de ses parties ; `None` si ce n'est pas ce format.
+/// parties. Un élément sans table (`mapextra.bin`, `sconmap` 0, `farm_build` 9) = une seule partie ; adresse 0 =
+/// élément absent (liste vide). Les fichiers « nombre + adresses » (`title/title*.bin`, `console/television.bin`,
+/// `font/font.bin`, voir `count_parts`) sont regroupés : palette + tuiles + écrans ou cellules = un élément, toute
+/// autre partie seule. Rend pour chaque élément la liste (début, fin) de ses parties ; `None` si ce n'est pas ce format.
 pub fn pack_members(file: &[u8]) -> Option<Vec<Vec<(usize, usize)>>> {
+    if let Some(parts) = count_parts(file) {
+        return Some(group_parts(file, &parts));
+    }
     let first = u32_at(file, 0)?;
     if first < 4 || first % 4 != 0 || first > file.len() {
         return None;
@@ -476,12 +482,180 @@ pub fn pack_members(file: &[u8]) -> Option<Vec<Vec<(usize, usize)>>> {
             Vec::new()
         };
         if offs.len() < 2 || offs.windows(2).any(|w| w[0] > w[1]) || offs.iter().any(|&v| v > file.len()) {
-            out.push(Vec::new());
+            // Élément sans table (adresse 0 = élément absent) : une seule partie
+            out.push(if m > 0 && end > m { vec![(m, end)] } else { Vec::new() });
             continue;
         }
         out.push(offs.windows(2).map(|w| (w[0], w[1])).collect());
     }
     Some(out)
+}
+
+/// Fichiers « nombre + adresses » (`title/title*.bin`, `console/television.bin`, `font/font.bin`) : u32 nombre N puis
+/// N adresses dans le fichier (la première = 4 + 4 N), chaque partie va jusqu'à l'adresse suivante (la dernière jusqu'à
+/// la fin du fichier). Rend les parties (début, fin).
+fn count_parts(file: &[u8]) -> Option<Vec<(usize, usize)>> {
+    let n = u32_at(file, 0)?;
+    if n == 0 || n > 4096 || u32_at(file, 4)? != 4 + 4 * n {
+        return None;
+    }
+    let mut a: Vec<usize> = (0..n).map(|i| u32_at(file, 4 + 4 * i)).collect::<Option<_>>()?;
+    if a.windows(2).any(|w| w[0] > w[1]) || *a.last()? > file.len() {
+        return None;
+    }
+    a.push(file.len());
+    Some(a.windows(2).map(|w| (w[0], w[1])).collect())
+}
+
+/// Regroupe les parties d'un fichier « nombre + adresses » en images : palette, tuiles LZ77 puis un ou plusieurs
+/// écrans LZ77 (fond) ou des cellules (sprites) ; toute autre partie reste seule.
+fn group_parts(file: &[u8], parts: &[(usize, usize)]) -> Vec<Vec<(usize, usize)>> {
+    let lz_size = |&(s, e): &(usize, usize)| -> Option<usize> {
+        (e > s + 4 && file[s] == 0x10).then(|| u32_at(file, s).map(|v| v >> 8)).flatten()
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let (s, e) = parts[i];
+        if is_palette(&file[s..e]) && parts.get(i + 1).and_then(lz_size).is_some() {
+            let mut g = vec![parts[i], parts[i + 1]];
+            let mut j = i + 2;
+            while let Some(p) = parts.get(j) {
+                match lz_size(p) {
+                    Some(n) if n <= 0x800 && n % 2 == 0 => g.push(*p),
+                    _ => break,
+                }
+                j += 1;
+            }
+            if g.len() == 2 {
+                if let Some(&(cs, ce)) = parts.get(j) {
+                    if matches!(classify(file, cs, ce), Part::Cells(_)) {
+                        g.push((cs, ce));
+                        j += 1;
+                    }
+                }
+            }
+            out.push(g);
+            i = j;
+        } else {
+            out.push(if e > s { vec![(s, e)] } else { Vec::new() });
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Palette, tuiles LZ77, puis écrans LZ77 ou cellules (`title.bin`).
+fn group_images(file: &[u8], parts: &[(usize, usize)]) -> Option<Vec<Rgba>> {
+    let (ps, pe) = *parts.first()?;
+    if parts.len() < 3 || !is_palette(&file[ps..pe]) {
+        return None;
+    }
+    let rows = palette_rows(&file[ps..pe]);
+    let (ts, te) = parts[1];
+    let Part::Lz(tiles) = classify(file, ts, te) else { return None };
+    let mut out = Vec::new();
+    for &(s, e) in &parts[2..] {
+        match classify(file, s, e) {
+            Part::Lz(map) => out.extend(render_bg(&tiles, &map, &rows, None)),
+            Part::Cells(bank) => {
+                let unit = if tiles_needed(&bank, 128) <= tiles.len() { 128 } else { 32 };
+                out.extend(bank_frames(&bank, &tiles, unit, &ObjColors { ext: Vec::new(), rows: rows.clone() }));
+            }
+            Part::Raw => {}
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Lignes de couleurs en carrés de 8 px (16 par ligne).
+fn swatches(rows: &[Row]) -> Rgba {
+    let (w, h) = (128usize, rows.len().max(1) * 8);
+    let mut out = Rgba { width: w as u32, height: h as u32, data: vec![0; w * h * 4] };
+    for (r, row) in rows.iter().enumerate() {
+        for (c, col) in row.iter().enumerate() {
+            for y in 0..8 {
+                for x in 0..8 {
+                    let i = ((r * 8 + y) * w + c * 8 + x) * 4;
+                    out.data[i..i + 4].copy_from_slice(col);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Police 1 bit par point, le bit 0 à gauche : `gw` × `gh` points par caractère, en carrés de 8 × 8 (haut gauche,
+/// haut droit, bas gauche, bas droit) pour 16 × 16, une ligne d'un octet par rangée pour 8 × 16. 32 caractères par
+/// rangée de la planche, blanc sur fond transparent.
+fn glyph_sheet(b: &[u8], gw: usize, gh: usize) -> Rgba {
+    let size = gw * gh / 8;
+    let n = b.len() / size;
+    let (cols, rows) = (32usize, n.div_ceil(32).max(1));
+    let (w, h) = (cols * gw, rows * gh);
+    let mut out = Rgba { width: w as u32, height: h as u32, data: vec![0; w * h * 4] };
+    for g in 0..n {
+        let base = g * size;
+        for y in 0..gh {
+            for x in 0..gw {
+                let byte = if gw == 16 { base + ((y / 8) * 2 + x / 8) * 8 + y % 8 } else { base + y };
+                if b[byte] >> (x % 8) & 1 == 0 {
+                    continue;
+                }
+                let i = (((g / cols) * gh + y) * w + (g % cols) * gw + x) * 4;
+                out.data[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+    }
+    out
+}
+
+/// `font/font.bin` (nombre + 5 adresses) : 0 = table des codes de la petite police (plages de codes, puis n° de
+/// caractère par code), 1 = la même pour la police japonaise (codes Shift-JIS), 2 = police 8 × 16 (16 octets par
+/// caractère, 150), 3 = police 16 × 16 (32 octets, 3421), 4 = vide. Rend la planche de l'élément 2 ou 3.
+fn font_images(file: &[u8], parts: &[Vec<(usize, usize)>], index: usize) -> Option<Vec<Rgba>> {
+    if parts.len() != 5 || u32_at(file, 0)? != 5 {
+        return None;
+    }
+    let (s0, _) = *parts[0].first()?;
+    if u16_at(file, s0 + 4)? != 0x20 || u16_at(file, s0 + 6)? != 0x7E {
+        return None;
+    }
+    let &(s, e) = parts.get(index)?.first()?;
+    match index {
+        2 if (e - s) % 16 == 0 => Some(vec![glyph_sheet(&file[s..e], 8, 16)]),
+        3 if (e - s) % 32 == 0 => Some(vec![glyph_sheet(&file[s..e], 16, 16)]),
+        _ => None,
+    }
+}
+
+/// Une partie seule : lignes de couleurs suivies d'un bloc de sprite comme `chara` (`television.bin` : 3 lignes,
+/// `mapextra.bin` 1-3 : 1 ligne) ; lignes de couleurs seules (carrés) ; une ligne de couleurs puis des tuiles 4 bpp
+/// brutes (planche de tuiles, `sconmap` élément 0).
+fn loose_images(b: &[u8]) -> Option<Vec<Rgba>> {
+    for k in 1..=16 {
+        let p = 32 * k;
+        if p >= b.len() {
+            break;
+        }
+        if let Some((bank, t, end)) = chara_set(b, p) {
+            if end <= b.len() {
+                let colors = ObjColors { ext: Vec::new(), rows: palette_rows(&b[..p]) };
+                let v = bank_frames(&bank, &b[t..end], 32, &colors);
+                if !v.is_empty() {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    if is_palette(b) {
+        return Some(vec![swatches(&palette_rows(b))]);
+    }
+    if b.len() > 64 && b.len() % 32 == 0 && is_palette(&b[..32]) {
+        let rows = palette_rows(&b[..32]);
+        return Some(vec![tile_sheet(&b[32..], rows.first())]);
+    }
+    None
 }
 
 enum Part {
@@ -525,19 +699,42 @@ fn is_palette(b: &[u8]) -> bool {
 /// - `farm_build` : les couleurs sont dans le dernier élément (voir `farm_palette`) ;
 /// - `cons_bg` : un élément sans palette prend celle de l'élément précédent qui en a une, un élément qui n'a qu'un
 ///   écran prend aussi ses tuiles ; palette + tuiles sans écran = planche de tuiles ; les écrans 4 bpp donnent des
-///   groupes de couleurs 4-6 alors que l'élément n'a que 3 lignes : groupe - plus petit groupe de l'écran.
+///   groupes de couleurs 4-6 alors que l'élément n'a que 3 lignes : groupe - plus petit groupe de l'écran ; un
+///   élément qui n'a qu'une palette = carrés de couleurs ; l'élément 11 (tuiles + écran, sans palette) reste gris ;
+/// - `title/title*.bin` : palette, tuiles, écran(s) (logos, écran titre, panneaux de langue) ou cellules ;
+/// - `console/television.bin` : 20 chaînes de télé, chacune 3 lignes de couleurs + un bloc de sprite (3 images 32×16) ;
+/// - `map/mapextra.bin` : 0 = couleurs des arbres (12 lignes), 1-3 = 1 ligne + un sprite (barrière, outils…),
+///   4 = 4 lignes (cartes 77-78), 5 = vide ;
+/// - `font/font.bin` : 2 = police 8×16, 3 = police japonaise 16×16 (planches) ; 0 et 1 = tables de codes (rien).
 pub fn pack_images(file: &[u8], index: usize) -> Option<Vec<Rgba>> {
     if is_map_member(file, index) {
         return map_image(file, index, &[], &[]).map(|i| vec![i]);
     }
     let members = pack_members(file)?;
+    if let Some(v) = font_images(file, &members, index) {
+        return Some(v);
+    }
+    if count_parts(file).is_some() {
+        let parts = members.get(index)?;
+        if parts.len() == 1 {
+            let (s, e) = parts[0];
+            return loose_images(&file[s..e]);
+        }
+        return group_images(file, parts);
+    }
     if let Some(v) = farm_images(file, &members, index) {
         return Some(v);
     }
     if let Some(v) = bg_member_images(file, &members, index) {
         return Some(v);
     }
-    pack_images_basic(file, &members, index)
+    if let Some(v) = pack_images_basic(file, &members, index) {
+        return Some(v);
+    }
+    match members.get(index)?.as_slice() {
+        [(s, e)] => loose_images(&file[*s..*e]),
+        _ => None,
+    }
 }
 
 /// Élément en 3 parties (palette, tuiles, écran ; parties vides permises) : un fond de `cons_bg`.
@@ -557,7 +754,7 @@ fn bg_member_images(file: &[u8], members: &[Vec<(usize, usize)>], index: usize) 
         }
         match classify(file, s, e) {
             Part::Lz(d) => Some(d),
-            Part::Raw if !is_palette(&file[s..e]) => Some(file[s..e].to_vec()),
+            Part::Raw => Some(file[s..e].to_vec()),
             _ => None,
         }
     };
@@ -582,12 +779,32 @@ fn bg_member_images(file: &[u8], members: &[Vec<(usize, usize)>], index: usize) 
     }
     // Ce qui manque vient de l'élément précédent le plus proche qui l'a (même suite de 3 parties)
     let back = |f: &dyn Fn(&[(usize, usize)]) -> bool| members[..index].iter().rev().find(|p| p.len() == 3 && f(p)).cloned();
+    let own_pal = pal.is_some();
     let pal = pal.or_else(|| back(&|p| pal_of(p).is_some()).and_then(|p| pal_of(&p)));
     match screen {
         Some(map) => {
+            let own_tiles = tiles.is_some();
             let tiles = tiles.or_else(|| back(&|p| tiles_of(p).is_some()).and_then(|p| tiles_of(&p)))?;
-            render_bg(&tiles, &map, pal.as_deref().unwrap_or(&[])).map(|i| vec![i])
+            // Écrans seuls à la suite (bandeaux « Right on! », « Tie »… de `cons_bg` 13-17) : la palette empruntée
+            // est chargée à la ligne du plus petit groupe utilisé par toute la suite (5), chaque bandeau a sa couleur
+            let shift = if !own_pal && !own_tiles {
+                let screen_only = |i: usize| members.get(i).map_or(false, |p| p.len() == 3 && pal_of(p).is_none() && tiles_of(p).is_none() && screen_of(p).is_some());
+                let (mut a, mut b) = (index, index);
+                while a > 0 && screen_only(a - 1) {
+                    a -= 1;
+                }
+                while screen_only(b + 1) {
+                    b += 1;
+                }
+                (a..=b).filter_map(|i| members.get(i).and_then(|p| screen_of(p))).flat_map(|m| min_group(&m)).min()
+            } else {
+                None
+            };
+            // Tuiles et écran sans palette (`cons_bg` 11, dos de carte) : sa palette n'est pas dans le fichier, gris
+            let pal = if own_tiles && !own_pal { None } else { pal };
+            render_bg(&tiles, &map, pal.as_deref().unwrap_or(&[]), shift).map(|i| vec![i])
         }
+        None if tiles.is_none() => pal.filter(|_| own_pal).map(|r| vec![swatches(&r)]),
         None => {
             let tiles = tiles?;
             let rows = pal.unwrap_or_default();
@@ -639,6 +856,11 @@ pub fn farm_palette(file: &[u8], building: usize, variant: usize) -> Option<Vec<
 
 fn farm_images(file: &[u8], members: &[Vec<(usize, usize)>], index: usize) -> Option<Vec<Rgba>> {
     farm_palette(file, 0, 0)?;
+    if index == 9 {
+        // Le bloc des 17 palettes de 3 lignes : en carrés de couleurs
+        let last = u32_at(file, 36)?;
+        return Some(vec![swatches(&palette_rows(file.get(last..)?))]);
+    }
     let parts = members.get(index)?;
     let mut out = Vec::new();
     for (v, pair) in parts.chunks(2).enumerate() {
@@ -675,7 +897,7 @@ fn pack_images_basic(file: &[u8], members: &[Vec<(usize, usize)>], index: usize)
                     _ => None,
                 });
                 if let Some(map) = screen {
-                    if let Some(img) = render_bg(&tiles, &map, palette.as_deref().unwrap_or(&[])) {
+                    if let Some(img) = render_bg(&tiles, &map, palette.as_deref().unwrap_or(&[]), None) {
                         out.push(img);
                     }
                     i += 2;
@@ -714,22 +936,31 @@ fn pack_images_basic(file: &[u8], members: &[Vec<(usize, usize)>], index: usize)
     (!out.is_empty()).then_some(out)
 }
 
-fn render_bg(tiles: &[u8], map: &[u8], rows: &[Row]) -> Option<Rgba> {
+/// Plus petit groupe de couleurs des cases non vides (tuile ≠ 0) d'un écran.
+fn min_group(map: &[u8]) -> Option<usize> {
+    map.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).filter(|e| e & 0x3FF != 0).map(|e| (e >> 12) as usize).min()
+}
+
+fn render_bg(tiles: &[u8], map: &[u8], rows: &[Row], shift: Option<usize>) -> Option<Rgba> {
     let entries: Vec<u16> = map.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
     if entries.is_empty() {
         return None;
     }
-    // 8 bpp quand les tuiles y suffisent (la palette peut n'avoir que 2 lignes : valeurs < 32)
+    // 8 bpp quand les tuiles y suffisent et que la palette couvre leurs valeurs (la palette peut n'avoir que 2
+    // lignes : valeurs < 32) ; sinon 4 bpp (`title.bin` : 1 ou 5 lignes, valeurs jusqu'à 0xFF en 8 bpp)
     let max = entries.iter().map(|e| (e & 0x3FF) as usize).max().unwrap_or(0);
-    let bpp8 = (max + 1) * 64 <= tiles.len();
+    let fits = (max + 1) * 64 <= tiles.len();
+    let used = &tiles[..((max + 1) * 64).min(tiles.len())];
     // Icônes de `sconmap` : pixels 0x81-0x8F, leur ligne de couleurs est chargée en ligne 8 : la palette de
     // l'élément (une ligne utile) sert quelle que soit la ligne des pixels
     let mut highs = tiles.iter().filter(|&&v| v != 0).map(|v| v >> 4);
     let h0 = highs.next();
-    let one_row = bpp8 && h0.is_some() && highs.all(|h| Some(h) == h0) && h0.map_or(false, |h| h as usize >= rows.len());
+    let one_row = fits && h0.is_some() && highs.all(|h| Some(h) == h0) && h0.map_or(false, |h| h as usize >= rows.len());
+    let covered = (used.iter().copied().max().unwrap_or(0) as usize) / 16 < rows.len();
+    let bpp8 = fits && (one_row || covered || rows.is_empty());
     // 4 bpp : le jeu charge la palette de l'élément à la ligne du plus petit groupe de l'écran
     let maxp = entries.iter().map(|e| (e >> 12) as usize).max().unwrap_or(0);
-    let shift = if maxp >= rows.len() { entries.iter().map(|e| (e >> 12) as usize).min().unwrap_or(0) } else { 0 };
+    let shift = shift.unwrap_or(if maxp >= rows.len() { entries.iter().map(|e| (e >> 12) as usize).min().unwrap_or(0) } else { 0 });
     let wt = 32usize;
     let ht = entries.len().div_ceil(wt);
     let (w, h) = (wt * 8, ht * 8);
@@ -808,9 +1039,14 @@ pub fn map_count(file: &[u8]) -> usize {
 /// - Tuiles (96 Ko une fois décompressées) : 0-32 Ko = tuiles 4 bpp des couches 0 et 1 ; à partir de 32 Ko les
 ///   tuiles de la couche 2, 64 octets par tuile, un octet par point (valeur 0-15).
 /// - Écran : 3 couches de largeur × hauteur u16 (n° de tuile, retournements, groupe de couleurs), la couche 0 au fond.
-/// - Palette : 30 lignes de 16 couleurs par moment de la journée (4 moments = 3840 octets dehors, 1 dedans) ; les
-///   couches 1 et 2 utilisent les lignes 14-29 (groupe g = ligne 14 + g), la couche 0 les lignes 0-15 dehors et
-///   14-29 dedans. On prend le 2e moment (jour) quand il y en a 4.
+/// - Palette : 30 lignes de 16 couleurs par moment de la journée (4 moments = 3840 octets dehors, 1 dedans) ; le jeu
+///   (0x020c968c) copie les lignes 0-13 dans la palette normale et 14-29 dans la palette étendue. Les couches 1 et 2
+///   utilisent les lignes 14-29 (groupe g = ligne 14 + g), la couche 0 les lignes 0-13 dehors ; dedans, selon la carte,
+///   0-13 (74-76, 45, 12) ou 14-29 (la plupart) : on prend celle qui laisse le moins de cases sans couleurs. On prend
+///   le 2e moment (jour) quand il y en a 4. Les points transparents des trois couches montrent la couleur 0 (fond).
+/// - Lignes encore vides (remplies par le jeu pendant la partie, pas trouvé où) : transparentes. Restent : rivière
+///   (ligne 5) des cartes 7 et 8, ligne 2 de la carte 0, lignes 12-13 des cartes d'hiver 79-88 (chemins), 5-6 de la
+///   carte 47, 19 des cartes 31-33, 22 de quelques intérieurs.
 /// - Le jeu complète la palette et les tuiles avec `map/ground.bin` (herbe et sol de la saison : lignes 12-13,
 ///   22-29, tuiles 984+ des couches 0-1 et 700+ de la couche 2) et `map/mapextra.bin` (élément 0 : couleur des
 ///   arbres, lignes 5 et 21) : on prend le printemps (hiver pour 79-88). Sans ces fichiers (`&[]`), des trous restent.
@@ -888,10 +1124,40 @@ pub fn map_image(file: &[u8], index: usize, ground: &[u8], mapextra: &[u8]) -> O
             }
         }
     }
+    // Cartes 49-51 du jeu (fichiers 77-78) : ligne 0 et ligne 14 = élément 4 de `mapextra.bin` (4 variantes de 32
+    // octets, la première)
+    if matches!(index, 77 | 78) {
+        if let Some(m4) = u32_at(mapextra, 16) {
+            if let Some(b) = mapextra.get(m4..m4 + 32) {
+                for (k, c) in b.chunks_exact(2).enumerate() {
+                    let v = u16::from_le_bytes([c[0], c[1]]);
+                    colors[k] = v;
+                    if let Some(d) = colors.get_mut(224 + k) {
+                        *d = v;
+                    }
+                }
+            }
+        }
+    }
     let rgb: Vec<[u8; 4]> = colors.iter().map(|&c| bgr555(c)).collect();
     let row_set: Vec<bool> = colors.chunks(16).map(|r| r.iter().skip(1).any(|&c| c != 0)).collect();
     let (pw, ph) = (w * 8, h * 8);
-    let mut out = Rgba { width: pw as u32, height: ph as u32, data: vec![0; pw * ph * 4] };
+    // Couche 0 : lignes 0-15 dehors ; dedans le jeu copie les lignes 0-13 dans la palette normale et 14-29 dans la
+    // palette étendue, et la couche 0 se sert de l'une ou de l'autre selon la carte : on prend celle où les groupes
+    // de la couche 0 tombent sur des lignes remplies (74-76, 45 : lignes 0-13 ; la plupart : 14-29)
+    let missing = |base: usize| {
+        (0..n)
+            .filter(|&k| {
+                let en = u16::from_le_bytes([screen[2 * k], screen[2 * k + 1]]);
+                en & 0x3FF != 0 && !row_set.get(base + (en >> 12) as usize).copied().unwrap_or(false)
+            })
+            .count()
+    };
+    let base0 = if blocks >= 4 || missing(0) < missing(14) { 0 } else { 14 };
+    // Fond de l'écran (couleur 0 de la ligne 0) sous les trois couches
+    // (dehors seulement : dedans la couleur 0 est souvent une couleur-clé, magenta ou cyan)
+    let back = if blocks >= 4 { rgb.first().copied().unwrap_or([0, 0, 0, 255]) } else { [0, 0, 0, 0] };
+    let mut out = Rgba { width: pw as u32, height: ph as u32, data: back.repeat(pw * ph) };
     for layer in 0..3 {
         for k in 0..n {
             let en = u16::from_le_bytes([screen[2 * (layer * n + k)], screen[2 * (layer * n + k) + 1]]);
@@ -910,7 +1176,7 @@ pub fn map_image(file: &[u8], index: usize, ground: &[u8], mapextra: &[u8]) -> O
                     };
                     let Some(v) = v.filter(|&v| v != 0) else { continue };
                     // Couche 0 dehors : lignes 0-15 ; sinon lignes 14-29
-                    let base = if layer == 0 && blocks >= 4 { 0 } else { 14 };
+                    let base = if layer == 0 { base0 } else { 14 };
                     // Ligne vide dans le fichier (remplie par le jeu, eau animée…) : transparent
                     if !row_set.get(base + g).copied().unwrap_or(false) {
                         continue;

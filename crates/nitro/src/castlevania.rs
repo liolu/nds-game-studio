@@ -313,6 +313,8 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
                 }
                 let ngroups = colors.len() / 16;
                 let mut tiles = Vec::new();
+                // tuiles hors des pages de la salle (pages communes chargées à part) : tolérées si peu nombreuses
+                let mut bad = 0usize;
                 for k in 0..4u32 {
                     let meta = match x.u32(layers + 16 * k + 12) {
                         Some(0) | None => break,
@@ -329,13 +331,17 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
                         let t = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
                         let page = ((t >> 12) & 0x1f) as usize;
                         let group = (t >> 24) as usize;
-                        if t & 0xffff != 0 && page >= gnames.len() || group >= ngroups {
+                        if group >= ngroups {
                             continue 'cand;
+                        }
+                        if t & 0xffff != 0 && page >= gnames.len() {
+                            bad += 1;
+                            continue;
                         }
                         tiles.push(t);
                     }
                 }
-                if tiles.is_empty() {
+                if tiles.is_empty() || bad * 8 > tiles.len() {
                     continue;
                 }
                 for t in tiles {
@@ -458,9 +464,14 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
             }
         }
     }
-    for (path, (_, colors, source)) in &idx_links.pages {
-        if !palettes.contains_key(path) {
-            palettes.insert(path.clone(), PagePalette { colors: colors.clone(), blocks: vec![], default_group: 0, source: source.clone() });
+    for (path, (d, colors, source)) in &idx_links.pages {
+        if !palettes.contains_key(path) || *d == 0 {
+            let mut blocks = vec![];
+            if let Some(i) = pages.get(path).filter(|i| idx_links.quarters.contains(path) && !i.bpp8 && i.width == 128 && i.height == 128) {
+                let bw = i.width / 16;
+                blocks = (0..bw * (i.height / 16)).map(|b| (((b % bw) >= bw / 2) as i16) + 2 * ((b / bw >= bw / 2) as i16)).collect();
+            }
+            palettes.insert(path.clone(), PagePalette { colors: colors.clone(), blocks, default_group: 0, source: source.clone() });
         }
     }
 
@@ -551,6 +562,8 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
         }
     }
 
+    icon_groups(&mods, &files, &pages, &mut palettes);
+
     // groupe de couleurs de chaque bloc 16x16 des pages de sprites : celui des morceaux du sprite qui le montrent
     // (même palette que la page seulement)
     if let Ok(fs) = nds_nitro::nitrofs::read(rom) {
@@ -613,10 +626,89 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
     Some(CvIndex { modules: mods, files, pages, palettes, sprites })
 }
 
+/// Icônes des objets : une feuille d'icônes (u32 0x00100010 = cases de 16x16, deux pointeurs, 0, puis les n° de
+/// ses pages) range l'icône k dans la page k / 64, case k % 64. Les tables des objets (fiches de taille fixe dont le
+/// 1er u16 est un n° qui se suit) donnent en +2 un u16 : n° d'icône (11 bits bas) et groupe de couleurs (5 bits hauts).
+/// Chaque case prend le groupe de son icône.
+fn icon_groups(mods: &[Module], files: &[FileEntry], pages: &HashMap<String, PageInfo>, palettes: &mut HashMap<String, PagePalette>) {
+    let nf = files.len() as u32;
+    let Some(a9) = mods.first() else { return };
+    let d = &a9.data;
+    let w = |o: usize| u32_at(d, o);
+    // feuille d'icônes
+    let mut sheet: Vec<String> = Vec::new();
+    for o in (0..d.len().saturating_sub(64)).step_by(4) {
+        if w(o) != Some(0x0010_0010) {
+            continue;
+        }
+        // n° de pages qui se suivent
+        let mut run = Vec::new();
+        let mut p = o + 16;
+        let first = w(p).unwrap_or(0);
+        while let Some(v) = w(p).filter(|&v| v > 0 && v < nf && files[v as usize].kind == 1 && v == first + run.len() as u32) {
+            run.push(files[v as usize].path.clone());
+            p += 4;
+        }
+        let ok = run.len() >= 3 && run.iter().all(|r| pages.get(r).map(|i| !i.bpp8 && i.width == 128 && i.height == 128).unwrap_or(false) && stem(r) == stem(&run[0]));
+        if ok && run.len() > sheet.len() {
+            sheet = run;
+        }
+    }
+    if sheet.is_empty() {
+        return;
+    }
+    let nicons = 64 * sheet.len() as u32;
+    let mut votes: Vec<HashMap<u16, u32>> = vec![HashMap::new(); nicons as usize];
+    for stride in (0xc..=0x40usize).step_by(4) {
+        let mut o = 0usize;
+        while o + stride * 12 <= d.len() {
+            let v0 = u16_at(d, o).unwrap_or(0);
+            let mut n = 0usize;
+            while u16_at(d, o + stride * n) == Some(v0.wrapping_add(n as u16)) {
+                n += 1;
+            }
+            let fields: Vec<u16> = (0..n).filter_map(|k| u16_at(d, o + stride * k + 2)).collect();
+            if n >= 12 && fields.iter().all(|&v| (1..16).contains(&(v >> 11)) && ((v & 0x7ff) as u32) < nicons) {
+                for v in fields {
+                    *votes[(v & 0x7ff) as usize].entry(v >> 11).or_default() += 1;
+                }
+                o += stride * n;
+            } else {
+                o += 4;
+            }
+        }
+    }
+    // groupe des cases sans icône connue : le plus courant
+    let mut total: HashMap<u16, u32> = HashMap::new();
+    for v in &votes {
+        for (&g, &n) in v {
+            *total.entry(g).or_default() += n;
+        }
+    }
+    let common = total.iter().max_by_key(|(g, n)| (**n, std::cmp::Reverse(**g))).map(|(g, _)| *g);
+    for (pi, name) in sheet.iter().enumerate() {
+        let Some(pal) = palettes.get_mut(name) else { continue };
+        if pal.colors.len() < 32 {
+            continue;
+        }
+        let ng = (pal.colors.len() / 16) as u16;
+        let blocks: Vec<i16> = (0..64)
+            .map(|b| votes[pi * 64 + b].iter().filter(|(g, _)| **g < ng).max_by_key(|(g, n)| (**n, std::cmp::Reverse(**g))).map(|(g, _)| *g as i16).unwrap_or(-1))
+            .collect();
+        if let Some(g) = common.filter(|&g| g < ng) {
+            pal.blocks = blocks;
+            pal.default_group = g;
+            pal.source = format!("{} ; groupes par les tables des objets", pal.source);
+        }
+    }
+}
+
 /// Liens trouvés par les n° de fichiers : chemin -> (distance en mots, couleurs, source).
 struct IndexLinks {
     pages: HashMap<String, (usize, Vec<u16>, String)>,
     sprites: HashMap<String, (usize, Vec<u16>, String)>,
+    /// Pages dont chaque quart (64x64) prend son groupe de couleurs (0 à 3).
+    quarters: std::collections::HashSet<String>,
 }
 
 /// Cherche dans le code et les données les n° de fichiers (u32, rang dans la table de l'ARM9) des pages et des
@@ -628,7 +720,7 @@ struct IndexLinks {
 fn index_links(mods: &[Module], files: &[FileEntry], refs: &HashMap<u32, Vec<(usize, usize)>>, is_known: &dyn Fn(u32) -> bool, by_ram: &HashMap<u32, usize>) -> IndexLinks {
     let nfiles = files.len() as u32;
     let kind = |v: u32| if v < nfiles { files[v as usize].kind } else { 0 };
-    let mut out = IndexLinks { pages: HashMap::new(), sprites: HashMap::new() };
+    let mut out = IndexLinks { pages: HashMap::new(), sprites: HashMap::new(), quarters: Default::default() };
     let ov_by_id: HashMap<u32, usize> = mods.iter().enumerate().filter_map(|(i, x)| x.name.strip_prefix("ov").and_then(|n| n.parse().ok()).map(|n| (n, i))).collect();
     let put = |map: &mut HashMap<String, (usize, Vec<u16>, String)>, path: &str, d: usize, c: &[u16], src: String| {
         if map.get(path).map(|b| d < b.0).unwrap_or(true) {
@@ -722,9 +814,24 @@ fn index_links(mods: &[Module], files: &[FileEntry], refs: &HashMap<u32, Vec<(us
                 }
                 continue;
             }
+            let n = e_full - s;
+            // liste des ennemis : n n° de pages suivis de n pointeurs vers leurs palettes (une par page, 4 groupes :
+            // un par quart de page, l'image d'un ennemi fait 64x64)
+            if n >= 3 && (0..n).all(|i| pal((e_full + i) as isize).is_some()) {
+                let full: Vec<&str> = (s..e_full).filter_map(|i| w(i as isize)).map(|v| files[v as usize].path.as_str()).collect();
+                for (i, p) in full.iter().enumerate() {
+                    if let Some((c, src)) = pal((e_full + i) as isize) {
+                        if c.len() == 64 {
+                            out.quarters.insert(p.to_string());
+                        }
+                        put(&mut out.pages, p, 0, &c, format!("table parallèle {}:{:08x}, palette {src}", m.name, m.ram + 4 * s as u32));
+                    }
+                }
+                k = e_full;
+                continue;
+            }
             // portraits : n n° de pages suivis de n pointeurs vers des palettes rangées dans de petits overlays
             // chargés à la même adresse ; le n° d'overlay de chaque page est dans un 3e tableau (n u32)
-            let n = e_full - s;
             let ptrs: Vec<u32> = (0..n).filter_map(|i| w((e_full + i) as isize)).filter(|v| (0x0200_0000..0x0240_0000).contains(v)).collect();
             if n >= 3 && ptrs.len() == n && (0..n).all(|i| pal((e_full + i) as isize).is_none()) {
                 let ov_of = |id: u32| ov_by_id.get(&id).map(|&i| &mods[i]);
@@ -783,6 +890,30 @@ fn index_links(mods: &[Module], files: &[FileEntry], refs: &HashMap<u32, Vec<(us
                     best = at(2, e as isize + 1);
                 }
             }
+            // n° isolé à côté d'une enveloppe de page en RAM (page chargée image par image dans la même place) : la
+            // palette est près d'une autre mention de cette enveloppe dans le même module (4 mots au plus)
+            if best.is_none() && maxd == 1 {
+                for env in [w(s as isize - 1), w(e as isize)].into_iter().flatten() {
+                    let Some(h) = m.bytes(env, 12) else { continue };
+                    if h[0] != 0 || !(h[1] == 1 || h[1] == 2) || h[2] == 0 || h[3] != 0 || by_ram.contains_key(&env) {
+                        continue;
+                    }
+                    for &(rmi, ro) in refs.get(&env).into_iter().flatten() {
+                        if rmi != mi || ro / 4 == s.wrapping_sub(1) || ro / 4 == e {
+                            continue;
+                        }
+                        for d in 1..=4isize {
+                            if let Some(b) = at(3, ro as isize / 4 + d).or_else(|| at(3, ro as isize / 4 - d)) {
+                                best = Some(b);
+                                break;
+                            }
+                        }
+                        if best.is_some() {
+                            break;
+                        }
+                    }
+                }
+            }
             // pointeur vers le début de la suite, ou vers l'en-tête juste avant (4 mots au plus)
             let heads: Vec<(usize, usize)> = (0..=if e - s >= 2 { 4u32.min(s as u32) } else { 0 }).flat_map(|b| refs.get(&(m.ram + 4 * (s as u32 - b))).into_iter().flatten().copied()).collect();
             for &(rmi, ro) in &heads {
@@ -818,8 +949,8 @@ fn index_links(mods: &[Module], files: &[FileEntry], refs: &HashMap<u32, Vec<(us
 }
 
 /// Pixels (indices de couleur) d'une page : 4 bpp (2 pixels par octet, bas d'abord) ou 8 bpp ; rangée en lignes
-/// (cas le plus courant) ou en tuiles 8x8. Le rangement n'est écrit nulle part : on garde celui où les lignes voisines
-/// se ressemblent le plus.
+/// ou en tuiles 8x8. Le rangement n'est écrit nulle part : on garde celui qui a le moins de pixels différents de leurs
+/// voisins, sans coutures en trop sur les bords des tuiles.
 pub fn page_pixels(data: &[u8], bpp8: bool, width: u32) -> Option<(Vec<u8>, u32)> {
     let px: Vec<u8> = if bpp8 { data.to_vec() } else { data.iter().flat_map(|b| [b & 15, b >> 4]).collect() };
     let w = width as usize;
@@ -838,7 +969,34 @@ pub fn page_pixels(data: &[u8], bpp8: bool, width: u32) -> Option<(Vec<u8>, u32)
             tiled[y * w + x] = v;
         }
     }
-    let score = |p: &[u8]| -> usize { (0..h - 1).map(|y| (0..w).filter(|&x| p[y * w + x] != p[(y + 1) * w + x]).count()).sum() };
+    // Nombre de pixels qui diffèrent de leur voisin (haut et gauche), plus 0,3 x l'excès de différences sur les
+    // bords des tuiles 8x8 par rapport à l'intérieur : lire en tuiles une page rangée en lignes fait des coutures
+    // à chaque tuile (texte, menus), et la lire en lignes quand elle est en tuiles fait des bandes de 8 pixels.
+    let score = |p: &[u8]| -> f64 {
+        let (mut vb, mut vi, mut hb, mut hi) = (0usize, 0usize, 0usize, 0usize);
+        for y in 0..h {
+            for x in 0..w {
+                let v = p[y * w + x];
+                if y + 1 < h && v != p[(y + 1) * w + x] {
+                    if y % 8 == 7 {
+                        vb += 1;
+                    } else {
+                        vi += 1;
+                    }
+                }
+                if x + 1 < w && v != p[y * w + x + 1] {
+                    if x % 8 == 7 {
+                        hb += 1;
+                    } else {
+                        hi += 1;
+                    }
+                }
+            }
+        }
+        let total = (vb + vi + hb + hi) as f64;
+        let excess = (vb as f64 * 8.0 - vi as f64 * 8.0 / 7.0) + (hb as f64 * 8.0 - hi as f64 * 8.0 / 7.0);
+        total + 0.3 * excess
+    };
     let lin = px.to_vec();
     if score(&tiled) < score(&lin) {
         Some((tiled, h as u32))

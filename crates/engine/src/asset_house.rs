@@ -48,7 +48,7 @@ fn is_harvest_moon(code: &str) -> bool {
 /// Les fichiers de sprites de Harvest Moon DS (blocs mis bout à bout, `hm::chara_sets`).
 const HM_SPRITES: [&str; 6] = ["chara/character.bin", "chara/animal.bin", "chara/enemy.bin", "chara/boy.bin", "chara/extrachar.bin", "item/break.bin"];
 /// Les paquets à table d'adresses dont on sait lire les éléments.
-const HM_PACKS: [&str; 4] = ["cons_bg", "cons_obj", "farm_build", "sconmap"];
+const HM_PACKS: [&str; 8] = ["cons_bg", "cons_obj", "farm_build", "sconmap", "title", "television", "font.bin", "mapextra"];
 
 /// Ce que contient un fichier de Harvest Moon DS : (début, fin) de chaque morceau et sa sorte ; vide sinon.
 fn hm_members(path: &str, data: &[u8]) -> Vec<(usize, usize, Kind)> {
@@ -390,6 +390,9 @@ fn ratatouille_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Dec
         }
         "brs" => {
             let tiles = rat::brs_tiles_paths(path, bytes).iter().find_map(|p| get(p)).ok_or(tr("its .bts (brushes) was not found", "son .bts (pinceaux) est introuvable"))?;
+            if let Some(frames) = rat::brs_frames(bytes, &tiles).filter(|f| !f.is_empty()) {
+                return Ok(Decoded::Frames { info: t!("animated screen built from brushes, {} images", "ecran anime fait de pinceaux, {} images", frames.len()), frames });
+            }
             let rgba = rat::render_brs(bytes, &tiles).ok_or(tr("this screen layout is not read yet", "cette disposition d'ecran n'est pas encore lue"))?;
             Ok(Decoded::Image { info: t!("screen {}x{} built from brushes", "ecran {}x{} fait de pinceaux", rgba.width, rgba.height), rgba })
         }
