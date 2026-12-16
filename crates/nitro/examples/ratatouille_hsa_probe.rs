@@ -100,6 +100,15 @@ fn main() {
         let size = if filter.is_empty() { 160 } else { 320 };
         if !filter.is_empty() {
             if let Some(m) = nds_nitro::ratatouille::read_hsg(hsg, &hsg_path, |tex, pal| nds_nitro::ratatouille::render_tex(by_path.get(&format!("{d}/{tex}").to_lowercase())?, by_path.get(&format!("{d}/{pal}").to_lowercase()).copied())) {
+                println!("   {hsg_path} : boîte {:?} .. {:?}", m.min, m.max);
+                // Point le plus bas (pied posé) à chaque image : son glissement vers l'arrière = vitesse de la racine
+                if let Some(models) = ratatouille_hsa::hsa_models(b, by_path[&hat_path.to_lowercase()], hsg, &hsg_path, |_, _| None) {
+                    let low: Vec<String> = models.iter().map(|m| {
+                        let p = m.parts.iter().flat_map(|p| p.positions.iter()).fold([0.0f32, 0.0, f32::MAX], |a, p| if p[2] < a[2] { *p } else { a });
+                        format!("{:.3}", p[1])
+                    }).collect();
+                    println!("   y du point le plus bas : {}", low.join(" "));
+                }
                 rows.push(nds_nitro::model3d::render_thumbnail(&m, None, m.min, m.max, size));
             }
         }
@@ -107,6 +116,14 @@ fn main() {
         match frames {
             Some(fr) if !fr.is_empty() => {
                 anim_ok += 1;
+                {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    for (img, d) in &fr {
+                        (img.width, img.height, &img.data, d).hash(&mut h);
+                    }
+                    println!("DIGEST {p} {:016x}", h.finish());
+                }
                 let named = ratatouille_hsa::hsa_text_named(b, Some(hat)).unwrap_or_default();
                 println!("   {p} ({} images) -> {hsg_path} ; {}", fr.len(), named.get(3).cloned().unwrap_or_default());
                 if !filter.is_empty() {

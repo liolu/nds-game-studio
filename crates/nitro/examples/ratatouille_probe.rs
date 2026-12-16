@@ -39,6 +39,28 @@ fn sheet(images: &[(String, Rgba)], cell: u32, cols: u32) -> Rgba {
     out
 }
 
+/// Empreinte d'un modèle (pour vérifier qu'un changement de code ne change rien).
+fn model_digest(m: &nds_nitro::model3d::ModelOut) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for part in &m.parts {
+        for v in &part.positions { for x in v { x.to_bits().hash(&mut h); } }
+        for v in &part.normals { for x in v { x.to_bits().hash(&mut h); } }
+        for v in &part.uvs { for x in v { x.to_bits().hash(&mut h); } }
+        for v in &part.colors { for x in v { x.to_bits().hash(&mut h); } }
+        part.indices.hash(&mut h);
+        part.material.hash(&mut h);
+        part.lit.hash(&mut h);
+    }
+    for mat in &m.materials {
+        mat.name.hash(&mut h);
+        mat.texture.as_ref().map(|t| (t.width, t.height, t.data.clone())).hash(&mut h);
+        (mat.repeat_s, mat.repeat_t, mat.mirror_s, mat.mirror_t, mat.alpha.to_bits(), mat.cull_back).hash(&mut h);
+    }
+    m.warnings.hash(&mut h);
+    h.finish()
+}
+
 fn save(path: &std::path::Path, img: &Rgba) {
     image::save_buffer(path, &img.data, img.width, img.height, image::ExtendedColorType::Rgba8).expect("png");
 }
@@ -161,6 +183,7 @@ fn main() {
             match model {
                 Some(m) => {
                     ok += 1;
+                    println!("DIGEST {p} {:016x}", model_digest(&m));
                     if m.warnings.iter().any(|w| w.contains("introuvables")) {
                         missing += 1;
                         if missing < 6 {
@@ -255,6 +278,11 @@ fn main() {
             match ratatouille::render_bts(b, pal) {
                 Some(img) => {
                     ok += 1;
+                    if let Ok(one) = std::env::var("BTS_ONLY") {
+                        if p.contains(&one) {
+                            save(&out.join(format!("one_{}.png", p.replace('/', "_"))), &img);
+                        }
+                    }
                     imgs.push((p.to_string(), img));
                 }
                 None => errs.push(format!("{p} (brs {})", pal.is_some())),
@@ -290,9 +318,46 @@ fn main() {
         for (i, chunk) in all.chunks(48).enumerate() {
             save(&out.join(format!("ani_all_{i}.png")), &sheet(chunk, 128, 8));
         }
+    }
+
+    // .fnt + .sts (polices)
+    if filter.is_empty() || filter == "fnt" {
+        let loader = |q: &str| by_path.get(&q.to_lowercase()).map(|x| x.to_vec());
         let fnts = list("fnt");
-        let okf = fnts.iter().filter(|(_, b)| ratatouille::decompress(b).is_some()).count();
-        report("fnt (décompression)", fnts.len(), okf, &[]);
+        let (mut ok, mut errs, mut imgs) = (0, Vec::new(), Vec::new());
+        for (p, b) in &fnts {
+            match ratatouille::fnt_sheet(b, &loader) {
+                Some(img) => {
+                    ok += 1;
+                    let text = ratatouille::fnt_text(b).unwrap_or_default();
+                    println!("   {p}: {}x{} ; {:?} ; {}", img.width, img.height, ratatouille::fnt_companions(b), text.iter().take(5).cloned().collect::<Vec<_>>().join(" | "));
+                    for l in text.iter().skip(6).take(3) {
+                        println!("     {l}");
+                    }
+                    save(&out.join(format!("fnt_{}.png", stem(p).rsplit('/').next().unwrap_or(""))), &img);
+                    imgs.push((p.to_string(), img));
+                }
+                None => errs.push(p.to_string()),
+            }
+        }
+        report("fnt", fnts.len(), ok, &errs);
+        let stss = list("sts");
+        let (mut ok, mut errs, mut simgs) = (0, Vec::new(), Vec::new());
+        for (p, b) in &stss {
+            let via_fnt = ratatouille::sts_fnt_path(p).and_then(|f| by_path.get(&f.to_lowercase()).copied()).and_then(|f| ratatouille::fnt_sheet(f, &loader));
+            match ratatouille::render_sts(b, None) {
+                Some(img) => {
+                    ok += 1;
+                    println!("   {p}: {}x{} ; .fnt {}", img.width, img.height, via_fnt.is_some());
+                    simgs.push((p.to_string(), img));
+                }
+                None => errs.push(p.to_string()),
+            }
+        }
+        report("sts", stss.len(), ok, &errs);
+        if !simgs.is_empty() {
+            save(&out.join("sts_tiles.png"), &sheet(&simgs, 400, 2));
+        }
     }
 
     // Textes

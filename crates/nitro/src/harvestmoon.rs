@@ -1036,17 +1036,14 @@ pub fn map_count(file: &[u8]) -> usize {
 /// palette, écran LZ77, collisions LZ77 (1 octet par case), autre, fin ; puis un nombre N et N + 1 adresses
 /// (objets de la carte). Éléments 0-9 = extérieurs (printemps à automne), 79-88 = les mêmes en hiver, 10+ = intérieurs.
 ///
-/// - Tuiles (96 Ko une fois décompressées) : 0-32 Ko = tuiles 4 bpp des couches 0 et 1 ; à partir de 32 Ko les
-///   tuiles de la couche 2, 64 octets par tuile, un octet par point (valeur 0-15).
+/// - Tuiles (96 Ko une fois décompressées) : 0-32 Ko = tuiles 4 bpp de la couche 0 ; à partir de 32 Ko les tuiles
+///   des couches 1 et 2, 64 octets par tuile, un octet par point (valeur 0-15).
 /// - Écran : 3 couches de largeur × hauteur u16 (n° de tuile, retournements, groupe de couleurs), la couche 0 au fond.
 /// - Palette : 30 lignes de 16 couleurs par moment de la journée (4 moments = 3840 octets dehors, 1 dedans) ; le jeu
-///   (0x020c968c) copie les lignes 0-13 dans la palette normale et 14-29 dans la palette étendue. Les couches 1 et 2
-///   utilisent les lignes 14-29 (groupe g = ligne 14 + g), la couche 0 les lignes 0-13 dehors ; dedans, selon la carte,
-///   0-13 (74-76, 45, 12) ou 14-29 (la plupart) : on prend celle qui laisse le moins de cases sans couleurs. On prend
-///   le 2e moment (jour) quand il y en a 4. Les points transparents des trois couches montrent la couleur 0 (fond).
-/// - Lignes encore vides (remplies par le jeu pendant la partie, pas trouvé où) : transparentes. Restent : rivière
-///   (ligne 5) des cartes 7 et 8, ligne 2 de la carte 0, lignes 12-13 des cartes d'hiver 79-88 (chemins), 5-6 de la
-///   carte 47, 19 des cartes 31-33, 22 de quelques intérieurs.
+///   (0x020c9624 / 0x020c968c) copie les lignes 0-13 dans la palette normale À PARTIR DE LA LIGNE 2 (les lignes 0-1
+///   servent à l'interface) et 14-29 dans la palette étendue. Couche 0 : groupe g = ligne g - 2 ; couches 1 et 2 :
+///   groupe g = ligne 14 + g (même règle dehors et dedans). On prend le 2e moment (jour) quand il y en a 4. Les points
+///   transparents des trois couches montrent la couleur 0 (fond).
 /// - Le jeu complète la palette et les tuiles avec `map/ground.bin` (herbe et sol de la saison : lignes 12-13,
 ///   22-29, tuiles 984+ des couches 0-1 et 700+ de la couche 2) et `map/mapextra.bin` (élément 0 : couleur des
 ///   arbres, lignes 5 et 21) : on prend le printemps (hiver pour 79-88). Sans ces fichiers (`&[]`), des trous restent.
@@ -1080,22 +1077,17 @@ pub fn map_image(file: &[u8], index: usize, ground: &[u8], mapextra: &[u8]) -> O
         }
     };
     let lz = |off: usize, len: usize| ground.get(off..off + len).and_then(nds_nitro::decompress_any);
-    let mut put_tiles = |data: Option<Vec<u8>>, at: usize, unit: usize| {
-        // Seulement dans les tuiles vides de la carte
+    let mut put_tiles = |data: Option<Vec<u8>>, at: usize| {
+        // Le jeu charge ces tuiles après celles de la carte : elles les remplacent
         let Some(d) = data else { return };
-        for (k, tile) in d.chunks_exact(unit).enumerate() {
-            let o = at + k * unit;
-            if let Some(dst) = tiles.get_mut(o..o + unit) {
-                if dst.iter().all(|&v| v == 0) {
-                    dst.copy_from_slice(tile);
-                }
-            }
+        if let Some(dst) = tiles.get_mut(at..at + d.len()) {
+            dst.copy_from_slice(&d);
         }
     };
     if !ground.is_empty() {
         if winter {
             patch(ground.get(0x6D5C..0x6D5C + 0x280), 0xA0, 0x190, 0xA0);
-            put_tiles(lz(0x5A8C, 0x12CF), 0x158C0, 64);
+            put_tiles(lz(0x5A8C, 0x12CF), 0x158C0);
         } else {
             let common = ground.get(0x53D0..0x55D0);
             patch(common, 0x80, 0xC0, 0x40);
@@ -1107,11 +1099,11 @@ pub fn map_image(file: &[u8], index: usize, ground: &[u8], mapextra: &[u8]) -> O
                 patch(season, 0xC0, 0x160, 0x20);
             }
             if outdoor {
-                put_tiles(lz(0x3FC4, 0x45B), 0x7B00, 32);
-                put_tiles(lz(0x4420, 0xFAE), 0x15AC0, 64);
-                put_tiles(lz(0x0000, 0xEC7), 0x13500, 64);
+                put_tiles(lz(0x3FC4, 0x45B), 0x7B00);
+                put_tiles(lz(0x4420, 0xFAE), 0x15AC0);
+                put_tiles(lz(0x0000, 0xEC7), 0x13500);
                 if map_id != 1 {
-                    put_tiles(lz(0x0EC8, 0x295), 0x12F00, 64);
+                    put_tiles(lz(0x0EC8, 0x295), 0x12F00);
                 }
             }
         }
@@ -1142,18 +1134,10 @@ pub fn map_image(file: &[u8], index: usize, ground: &[u8], mapextra: &[u8]) -> O
     let rgb: Vec<[u8; 4]> = colors.iter().map(|&c| bgr555(c)).collect();
     let row_set: Vec<bool> = colors.chunks(16).map(|r| r.iter().skip(1).any(|&c| c != 0)).collect();
     let (pw, ph) = (w * 8, h * 8);
-    // Couche 0 : lignes 0-15 dehors ; dedans le jeu copie les lignes 0-13 dans la palette normale et 14-29 dans la
-    // palette étendue, et la couche 0 se sert de l'une ou de l'autre selon la carte : on prend celle où les groupes
-    // de la couche 0 tombent sur des lignes remplies (74-76, 45 : lignes 0-13 ; la plupart : 14-29)
-    let missing = |base: usize| {
-        (0..n)
-            .filter(|&k| {
-                let en = u16::from_le_bytes([screen[2 * k], screen[2 * k + 1]]);
-                en & 0x3FF != 0 && !row_set.get(base + (en >> 12) as usize).copied().unwrap_or(false)
-            })
-            .count()
-    };
-    let base0 = if blocks >= 4 || missing(0) < missing(14) { 0 } else { 14 };
+    let line_of = |base: isize, g: usize| usize::try_from(base + g as isize).ok();
+    // Couche 0 (tuiles 4 bpp, palette normale) : le jeu copie les lignes 0-13 du fichier en lignes 2-15 de la palette
+    // (0x020c9624 : destination palette + 0x40) : groupe g = ligne g - 2
+    let base0: isize = -2;
     // Fond de l'écran (couleur 0 de la ligne 0) sous les trois couches
     // (dehors seulement : dedans la couleur 0 est souvent une couleur-clé, magenta ou cyan)
     let back = if blocks >= 4 { rgb.first().copied().unwrap_or([0, 0, 0, 255]) } else { [0, 0, 0, 0] };
@@ -1169,19 +1153,18 @@ pub fn map_image(file: &[u8], index: usize, ground: &[u8], mapextra: &[u8]) -> O
             for y in 0..8 {
                 for x in 0..8 {
                     let (sx, sy) = (if hf { 7 - x } else { x }, if vf { 7 - y } else { y });
-                    let v = if layer == 2 {
+                    let v = if layer >= 1 {
                         tiles.get(0x8000 + tile * 64 + sy * 8 + sx).map(|b| b & 15)
                     } else {
                         tiles.get(tile * 32 + sy * 4 + sx / 2).map(|b| (b >> (4 * (sx & 1))) & 15)
                     };
                     let Some(v) = v.filter(|&v| v != 0) else { continue };
-                    // Couche 0 dehors : lignes 0-15 ; sinon lignes 14-29
-                    let base = if layer == 0 { base0 } else { 14 };
+                    let Some(line) = line_of(if layer == 0 { base0 } else { 14 }, g) else { continue };
                     // Ligne vide dans le fichier (remplie par le jeu, eau animée…) : transparent
-                    if !row_set.get(base + g).copied().unwrap_or(false) {
+                    if !row_set.get(line).copied().unwrap_or(false) {
                         continue;
                     }
-                    let Some(c) = rgb.get((base + g) * 16 + v as usize) else { continue };
+                    let Some(c) = rgb.get(line * 16 + v as usize) else { continue };
                     let i = (((k / w) * 8 + y) * pw + (k % w) * 8 + x) * 4;
                     out.data[i..i + 4].copy_from_slice(c);
                 }

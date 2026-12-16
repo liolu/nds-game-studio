@@ -166,6 +166,17 @@ fn main() {
         save(&format!("{out}/so_{k:02}.png", ), &sheet(chunk, 8));
     }
 
+    // sprites choisis (4e argument : noms séparés par des virgules) : 24 images chacun
+    if let Some(sel) = args.get(3) {
+        for (k, sp) in sel.split(',').enumerate() {
+            if let Some(fr) = files.get(sp).and_then(|d| castlevania::sprite_frames(&idx, sp, d, &load)) {
+                let step = (fr.len() / 24).max(1);
+                let imgs: Vec<Rgba> = fr.iter().step_by(step).take(24).map(|(i, _)| crop(i)).collect();
+                save(&format!("{out}/spr_{k:02}.png"), &sheet(&imgs, 6));
+            }
+        }
+    }
+
     // squelettes
     let (mut n, mut ok) = (0, 0);
     let mut imgs = Vec::new();

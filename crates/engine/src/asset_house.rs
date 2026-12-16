@@ -145,6 +145,7 @@ pub fn classify(code: &str, rom: &[u8], entries: &mut Vec<Entry>) {
                 "hsg" => Kind::HouseModel,
                 "brs" | "bts" => Kind::HouseImage,
                 "ani" | "hsa" => Kind::HouseFrames,
+                "fnt" | "sts" => Kind::HouseImage,
                 "hat" => Kind::HouseText,
                 "ass" => Kind::HouseText,
                 "tc" => Kind::HouseData,
@@ -422,6 +423,20 @@ fn ratatouille_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Dec
             .ok_or(tr("unreadable animation", "animation illisible"))?;
             Ok(Decoded::Frames { info: t!("skeleton animation of {}, {} images", "animation de squelette de {}, {} images", name, frames.len()), frames })
         }
+        "fnt" => {
+            let rgba = rat::fnt_sheet(bytes, &|p: &str| get(p)).ok_or(tr("unreadable font", "police illisible"))?;
+            let n = rat::fnt_text(bytes).map_or(0, |l| l.len());
+            Ok(Decoded::Image { info: t!("font, {} lines of metrics", "police, {} lignes de mesures", n), rgba })
+        }
+        "sts" => {
+            // Les tuiles d'une police se montrent rangées comme dans la police ; sinon en vrac
+            let font = rat::sts_fnt_path(path).and_then(|p| get(&p));
+            if let Some(rgba) = font.as_deref().and_then(|f| rat::fnt_sheet(f, &|p: &str| get(p))) {
+                return Ok(Decoded::Image { info: tr("font tiles, arranged as in their .fnt", "tuiles de police, rangees comme dans leur .fnt").into(), rgba });
+            }
+            let rgba = rat::render_sts(bytes, None).ok_or(tr("unreadable tiles", "tuiles illisibles"))?;
+            Ok(Decoded::Image { info: tr("tiles, no palette: grey", "tuiles, sans palette : gris").into(), rgba })
+        }
         "hat" => text(hsa::hat_text(bytes), tr("list of a model's animations and bones", "liste des animations et des os d'un modele").into()),
         "ani" => {
             let frames = rat::ani_frames(bytes, &|p: &str| get(p)).filter(|f| !f.is_empty()).ok_or(tr("unreadable animation", "animation illisible"))?;
@@ -504,7 +519,7 @@ fn hm_decode(entries: &[Entry], sel: usize, c: &mut Choices) -> Result<Decoded, 
         let get = |p: &str| load_by_path(entries, p).unwrap_or_default();
         let rgba = hm::map_image(&file, n, &get("map/ground.bin"), &get("map/mapextra.bin")).ok_or(tr("unreadable map", "carte illisible"))?;
         let season = if n < 10 { tr(", outdoors (spring)", ", exterieur (printemps)") } else if n >= 79 { tr(", outdoors (winter)", ", exterieur (hiver)") } else { "" };
-        return Ok(Decoded::Image { info: t!("map {}x{}{season}, water drawn by the game at run time is left empty", "carte {}x{}{season}, l'eau animee par le jeu reste vide", rgba.width, rgba.height), rgba });
+        return Ok(Decoded::Image { info: t!("map {}x{}{season}", "carte {}x{}{season}", rgba.width, rgba.height), rgba });
     }
     let images = if dir == "console/face.bin" { hm::face_images(&file, n) } else { hm::pack_images(&file, n) }.ok_or(tr("no image in this part", "aucune image dans ce morceau"))?;
     let info = if dir == "console/face.bin" { t!("face: its 6 expressions", "visage : ses 6 expressions") } else { t!("{} images", "{} images", images.len()) };

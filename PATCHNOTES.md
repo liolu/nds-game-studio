@@ -12,14 +12,16 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   - Harvest Moon DS : sprites des personnages et animaux animés, visages, images des paquets `cons_obj` /
     `sconmap`, listes de sons et textes d'objets. Le joueur (`boy.bin`), les bâtiments de la ferme (`farm_build`) et
     les fonds photo de `cons_bg` sont en couleur. Les 78 cartes de `map.bin` se dessinent (couleurs de la saison) ;
-    l'eau des rivières, que le jeu colore en jouant, reste vide. Écrans titre (logos, panneaux de langue), les
+    rivières, chemins d'hiver, herbe et sols intérieurs ont leurs vraies couleurs. Écrans titre (logos, panneaux de langue), les
     20 chaînes de `television.bin`, polices de `font.bin`, `mapextra.bin` (clôtures, outils, couleurs des
     arbres), bandeaux « You win! » / « Bust! » de `cons_bg` et palettes de `farm_build` se regardent aussi.
   - Castlevania: Order of Ecclesia : pages graphiques (`sc`, `sc2`, `bc`), sprites animés (`so`), squelettes des
     boss (`.jnt`, articulations seules). Les palettes des menus, portraits, cartes, écrans-titre, objets et
     cinématiques sont retrouvées dans les tables du jeu (liste d'ennemis et icônes d'objets avec leur bonne
     couleur, nuages animés, salles de test) : 54 pages sur 2 154 restent grises (avant : 432), surtout les
-    vignettes d'ennemis `f_rire`, que le jeu ne charge jamais. Les pages en lignes (menus, boutique, carte) ne
+    vignettes d'ennemis `f_rire` : ce sont des restes de Portrait of Ruin que le jeu ne charge jamais et dont les
+    palettes ne sont pas dans la rom. Dracula n'a plus de zones magenta et 14 sprites d'ennemis qui sortaient vides
+    se dessinent. Les pages en lignes (menus, boutique, carte) ne
     sortent plus en rayures.
   - Children of Mana : textures `.ntft` / `.nst`, effets `.npap`, et animations `.nsbtp`, `.nsbma`, `.nsbva` jouées
     sur leur modèle.
@@ -33,7 +35,8 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
     repos : 168 sur 168), écrans `.brs` (cinématiques, crédits, menus, portraits, astuces, logos : 417 sur 421, dont
     52 animés) et leurs pinceaux `.bts` (134 sur 134), animations 2D `.ani` (54 sur 54 : personnages, boutons,
     logos ; les yeux de Rémy servent aussi de texture à son modèle), animations de squelette `.hsa` jouées sur
-    leur modèle (170 sur 170 : Rémy qui marche, portes, pièges, caisses) avec leurs tables `.hat`, textes
+    leur modèle (170 sur 170 : Rémy qui marche, portes, pièges, caisses) avec leurs tables `.hat`, polices `.fnt`
+    et leurs tuiles `.sts` (4 sur 4), écrans de cuisine et du menu principal remis dans le bon ordre, textes
     `.ass` / `.bin`, tables `.tc`.
   - Fairy Tail : Gekitotsu! Kardia Daiseidou : archives `arcNNdat.bin` découpées (membres déballés et nommés
     `.plt`, `.img`, `.scr`, `.pat`, `.tim`, `.ton`, `.attr`), fonds, images, sprites animés, animations de

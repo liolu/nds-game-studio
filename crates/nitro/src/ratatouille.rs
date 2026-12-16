@@ -240,12 +240,17 @@ pub struct HsgMesh {
     pub bones: Vec<[[f32; 3]; 4]>,
 }
 
-struct HsgReader<'a> {
+/// Pose d'un os nommé : quaternion (x, y, z, w) et translation (1.0 = 4096), chacun facultatif (absent : ceux
+/// écrits dans le `.hsg`).
+pub type HsgPose<'p> = &'p dyn Fn(&str) -> (Option<[f32; 4]>, Option<[f32; 3]>);
+
+struct HsgReader<'a, 'p> {
     b: &'a [u8],
     meshes: Vec<HsgMesh>,
     depth: usize,
-    /// Os rencontrés : nom et matrice dans la scène (pose de repos).
+    /// Os rencontrés : nom et matrice dans la scène (pose de repos ou pose donnée).
     bones: Vec<(String, [[f32; 3]; 4])>,
+    pose: Option<HsgPose<'p>>,
 }
 
 /// Matrice 4x3 (vecteurs lignes) d'un quaternion (x, y, z, w) puis d'une translation.
@@ -274,7 +279,7 @@ fn mat_mul(a: &[[f32; 3]; 4], b: &[[f32; 3]; 4]) -> [[f32; 3]; 4] {
     out
 }
 
-impl<'a> HsgReader<'a> {
+impl HsgReader<'_, '_> {
     fn string(&self, o: &mut usize) -> Option<String> {
         let n = u16_at(self.b, *o)? as usize;
         let s = self.b.get(*o + 2..*o + 2 + n)?;
@@ -403,11 +408,12 @@ impl<'a> HsgReader<'a> {
                 // Os : quaternion (4 x i32, 1.0 = 1 << 22) puis translation (3 x i32, 4.12)
                 let q: Vec<f32> = (0..4).map(|i| i32_at(b, *o + i * 4).map(|v| v as f32 / 4194304.0)).collect::<Option<_>>()?;
                 let t: Vec<f32> = (0..3).map(|i| i32_at(b, *o + 16 + i * 4).map(|v| v as f32 / 4096.0)).collect::<Option<_>>()?;
-                let local = quat_matrix([q[0], q[1], q[2], q[3]], [t[0], t[1], t[2]]);
+                let mut p = *o + 30;
+                let name = self.string(&mut p)?;
+                let (pq, pt) = self.pose.map_or((None, None), |pose| pose(&name));
+                let local = quat_matrix(pq.unwrap_or([q[0], q[1], q[2], q[3]]), pt.unwrap_or([t[0], t[1], t[2]]));
                 matrix = mat_mul(&local, &matrix);
                 *o += 28;
-                let mut p = *o + 2;
-                let name = self.string(&mut p)?;
                 self.bones.push((name, matrix));
             }
             8 => *o += 8,
@@ -470,7 +476,12 @@ impl<'a> HsgReader<'a> {
 ///
 /// Renvoie les maillages lus et `true` si tout le fichier a été lu.
 pub fn hsg_meshes(file: &[u8]) -> (Vec<HsgMesh>, bool) {
-    let mut r = HsgReader { b: file, meshes: Vec::new(), depth: 0, bones: Vec::new() };
+    hsg_meshes_posed(file, None)
+}
+
+/// Comme [`hsg_meshes`], les os nommés posés par `pose` (animations `.hsa`).
+fn hsg_meshes_posed(file: &[u8], pose: Option<HsgPose>) -> (Vec<HsgMesh>, bool) {
+    let mut r = HsgReader { b: file, meshes: Vec::new(), depth: 0, bones: Vec::new(), pose };
     let mut o = 0;
     let ok = (|| {
         if *file.first()? == 0xf1 {
@@ -555,9 +566,16 @@ fn keep_geometry(dl: &[u8]) -> Option<Vec<u8>> {
 /// Le modèle 3D d'une scène `.hsg` (voir [`hsg_meshes`]) : chaque display list est lue, ramenée de ±8 à sa
 /// demi-taille, déplacée à son centre, puis passée par les matrices des nœuds. `texture_of(tex, pal)` donne l'image
 /// d'une texture du même dossier (voir [`render_tex`]). Unité : 1.0 = 4096.
-pub fn read_hsg(file: &[u8], name: &str, mut texture_of: impl FnMut(&str, &str) -> Option<Rgba>) -> Option<ModelOut> {
+pub fn read_hsg(file: &[u8], name: &str, texture_of: impl FnMut(&str, &str) -> Option<Rgba>) -> Option<ModelOut> {
+    read_hsg_posed(file, name, texture_of, None)
+}
+
+/// Comme [`read_hsg`], les os (nœuds de type 4) posés par `pose(nom de l'os)` à la place de leur rotation et
+/// translation écrites dans la scène (utilisé par les animations `.hsa`, voir `ratatouille_hsa`). `file` peut
+/// être déjà décompressé.
+pub fn read_hsg_posed(file: &[u8], name: &str, mut texture_of: impl FnMut(&str, &str) -> Option<Rgba>, pose: Option<HsgPose>) -> Option<ModelOut> {
     let file = unpack(file);
-    let (meshes, complete) = hsg_meshes(&file);
+    let (meshes, complete) = hsg_meshes_posed(&file, pose);
     let mut models = Vec::new();
     let mut cache: Vec<(String, Option<Rgba>)> = Vec::new();
     for mesh in &meshes {
@@ -1165,6 +1183,14 @@ fn brs_cells(brs: &Brs) -> Option<Vec<Option<(usize, usize, bool)>>> {
         return None;
     }
     raw.truncate(total);
+    if flags & 4 != 0 && flags & 1 == 0 {
+        // Drapeau 6 (Linguine de la cuisine, menus principaux) : plan rangé colonne par colonne
+        let mut by_rows = vec![0u32; total];
+        for (k, v) in raw.iter().enumerate() {
+            by_rows[(k % brs.height) * brs.width + k / brs.height] = *v;
+        }
+        raw = by_rows;
+    }
     let wide = flags & 0x80 != 0;
     Some(
         raw.into_iter()
@@ -1214,8 +1240,9 @@ pub fn brs_tiles_paths(brs_path: &str, brs: &[u8]) -> Vec<String> {
 /// `.brs` : u8 1 si palette, u8 longueur + chemin du `.bts` (écrit `.bbt`), alignement 2, u16 (2), u16 largeur et
 /// u16 hauteur du plan en brosses (32 x 32), 256 couleurs BGR555 si palette, alignement 4, u32 taille, puis le plan :
 /// u8 drapeaux, 3 octets, puis les cases. Drapeau 4 : enregistrements (u8 nombre de cases répétées, u8 nombre de
-/// valeurs, u16 valeur répétée, valeurs u16) ; bit 15 d'une valeur = 2e jeu de brosses. Sans le drapeau 4 : u16,
-/// bit 15 = répéter la valeur (u8 fois), bit 14 = deux cases.
+/// valeurs, u16 valeur répétée, valeurs u16) ; bit 15 d'une valeur = 2e jeu de brosses ; avec le bit 0 (5) les cases
+/// sont rangées ligne par ligne, sans lui (6) colonne par colonne. Sans le drapeau 4 : u16, bit 15 = répéter la
+/// valeur (u8 fois), bit 14 = deux cases.
 ///
 /// `.bts` : u32 type 1 (8 bits par point), 4 (4 bits) ou 5 (les deux) ; bloc de tuiles = u32 taille, tuiles,
 /// u32 nombre, positions u32 (en mots) ; le type 5 a un bloc 8 bits, 3 mots nuls, puis un bloc 4 bits (le bloc 8 bits
@@ -1608,4 +1635,210 @@ pub fn ani_frames(ani: &[u8], loader: &dyn Fn(&str) -> Option<Vec<u8>>) -> Optio
 /// du même dossier et renvoyer `ani_texture(octets)`.
 pub fn ani_texture(ani: &[u8]) -> Option<Rgba> {
     ani_frames(ani, &|_| None)?.into_iter().next().map(|(img, _)| img)
+}
+
+// --------------------------------------------------------------------------------------------
+//  Polices : .fnt (métriques) et .sts (tuiles des lettres)
+// --------------------------------------------------------------------------------------------
+
+/// Les tuiles 4 bits d'un `.sts` (`<Police>_spritetiles.sts`) : u32 8, 8 octets à 0xff, u32 taille des données
+/// (= fichier - 16), puis à l'octet 16 les tuiles à la suite. Une tuile : u32 masque (lu du bit 31 au bit 0, un bit
+/// par octet de 2 points ; bit à 1 = même octet que le précédent, 0 au début), les octets nouveaux, puis des 0xee
+/// jusqu'au mot suivant. Une tuile est désignée par sa position en mots depuis l'octet 16 (la première, vide, à 0).
+fn sts_tile(sts: &[u8], word: usize) -> Option<[u8; 64]> {
+    let mut o = 16 + word.checked_mul(4)?;
+    let mask = u32_at(sts, o)?;
+    o += 4;
+    let (mut out, mut prev) = ([0u8; 64], 0u8);
+    for k in 0..32 {
+        if (mask >> (31 - k)) & 1 == 0 {
+            prev = *sts.get(o)?;
+            o += 1;
+        }
+        out[k * 2] = prev & 15;
+        out[k * 2 + 1] = prev >> 4;
+    }
+    Some(out)
+}
+
+fn sts_ok(sts: &[u8]) -> bool {
+    u32_at(sts, 0) == Some(8) && u32_at(sts, 12).map(|n| n as usize + 16) == Some(sts.len())
+}
+
+/// Positions (en mots) de toutes les tuiles d'un `.sts`, dans l'ordre du fichier.
+fn sts_words(sts: &[u8]) -> Option<Vec<usize>> {
+    if !sts_ok(sts) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut o = 16;
+    while o + 4 <= sts.len() {
+        out.push((o - 16) / 4);
+        let mask = u32_at(sts, o)?;
+        o += 4 + mask.count_zeros() as usize;
+        o = (o + 3) & !3;
+    }
+    (o == sts.len()).then_some(out)
+}
+
+/// Couleurs d'une police : couleur 0 (magenta dans les palettes) transparente ; sans palette, blanc et gris.
+fn font_colors(pal: Option<&Palette>) -> Vec<[u8; 4]> {
+    let mut c: Vec<[u8; 4]> = match pal {
+        Some(p) if !p.colors.is_empty() => p.colors.clone(),
+        // Couleur 1 = le corps des lettres : blanc, puis des gris de plus en plus sombres
+        _ => (0..16u32).map(|i| {
+            let v = 255 - (i.saturating_sub(1) * 12) as u8;
+            [v, v, v, 255]
+        }).collect(),
+    };
+    c.resize(16, [255, 0, 255, 255]);
+    c[0] = [0, 0, 0, 0];
+    c
+}
+
+/// Fond sombre des planches de police (les lettres sont blanches).
+const FONT_BG: [u8; 4] = [40, 44, 52, 255];
+
+fn put_tile(img: &mut Rgba, tile: &[u8; 64], colors: &[[u8; 4]], x0: usize, y0: usize) {
+    let w = img.width as usize;
+    for (k, &c) in tile.iter().enumerate() {
+        let (x, y) = (x0 + k % 8, y0 + k / 8);
+        if c == 0 || x >= w || y >= img.height as usize {
+            continue;
+        }
+        let at = (y * w + x) * 4;
+        img.data[at..at + 4].copy_from_slice(&colors[c as usize & 15]);
+    }
+}
+
+/// Une police `.sts` seule : ses tuiles 8x8 à la suite, 16 par ligne, sur fond sombre (voir [`fnt_sheet`] pour les
+/// lettres à leur place). `pal` : une palette `.pal` de `shared/font` (sinon gris).
+pub fn render_sts(sts: &[u8], pal: Option<&[u8]>) -> Option<Rgba> {
+    let words = sts_words(sts)?;
+    let colors = font_colors(pal.and_then(read_pal).as_ref());
+    let cols = 16;
+    let rows = words.len().div_ceil(cols).max(1);
+    let (w, h) = (cols * 9 + 1, rows * 9 + 1);
+    let mut img = Rgba { width: w as u32, height: h as u32, data: FONT_BG.repeat(w * h) };
+    for (i, &word) in words.iter().enumerate() {
+        let Some(t) = sts_tile(sts, word) else { continue };
+        put_tile(&mut img, &t, &colors, 1 + (i % cols) * 9, 1 + (i / cols) * 9);
+    }
+    Some(img)
+}
+
+/// Une police `.fnt` lue (après [`decompress`]).
+struct Fnt {
+    /// Hauteur d'une ligne en points.
+    line: u32,
+    /// Planche : largeur et hauteur en tuiles, position (en mots dans le `.sts`) de la tuile de chaque case.
+    width: usize,
+    height: usize,
+    cells: Vec<usize>,
+    sts_path: String,
+    narc_path: String,
+    /// Caractère -> numéro de lettre (0xffff = absent).
+    map: Vec<u16>,
+    /// Lettres : caractère, x et y (tuiles) dans la planche, colonnes, lignes, avance (points).
+    glyphs: Vec<(u32, u16, u16, u16, u16, u16)>,
+}
+
+fn c_string(b: &[u8], o: usize) -> Option<String> {
+    let s = b.get(o..)?;
+    let end = s.iter().position(|&c| c == 0)?;
+    Some(String::from_utf8_lossy(&s[..end]).trim_start_matches('/').to_string())
+}
+
+/// Police `.fnt` (conteneur de [`decompress`]) : u32 nombre de lettres, u32 nombre de cases de la planche, u32 nombre
+/// de palettes (fichiers du `.narc`), u16 hauteur de ligne, u16 5, u32 0, u16 largeur et u16 hauteur de la planche
+/// (en tuiles), puis 5 positions : chemin du `.sts`, chemin du `.narc` (palettes), table des cases (u32 par case :
+/// position en mots de sa tuile dans le `.sts`, 0 = vide), table caractère -> lettre (u16, 0xffff absent), lettres
+/// (18 octets : u16 x, u16 y en tuiles, u16 lignes, u16 colonnes, u16 avance en points, 2 x u16, u32 caractère).
+fn parse_fnt(file: &[u8]) -> Option<Fnt> {
+    let un;
+    let b: &[u8] = if file.first() == Some(&0x0b) {
+        un = decompress(file)?;
+        &un
+    } else {
+        file
+    };
+    let count = u32_at(b, 0)? as usize;
+    let ncells = u32_at(b, 4)? as usize;
+    let line = u16_at(b, 12)? as u32;
+    let (width, height) = (u16_at(b, 20)? as usize, u16_at(b, 22)? as usize);
+    if width * height != ncells || ncells == 0 || ncells > 1 << 16 || count > 1 << 16 {
+        return None;
+    }
+    let at = |i: usize| u32_at(b, 24 + i * 4).map(|v| v as usize);
+    let (sts_at, narc_at, cells_at, map_at, glyphs_at) = (at(0)?, at(1)?, at(2)?, at(3)?, at(4)?);
+    let cells: Vec<usize> = (0..ncells).map(|i| u32_at(b, cells_at + i * 4).map(|v| v as usize)).collect::<Option<_>>()?;
+    let map: Vec<u16> = (0..glyphs_at.checked_sub(map_at)? / 2).map(|i| u16_at(b, map_at + i * 2)).collect::<Option<_>>()?;
+    let n = count.min(b.len().saturating_sub(glyphs_at) / 18);
+    let glyphs = (0..n)
+        .map(|i| {
+            let o = glyphs_at + i * 18;
+            Some((u32_at(b, o + 14)?, u16_at(b, o)?, u16_at(b, o + 2)?, u16_at(b, o + 6)?, u16_at(b, o + 4)?, u16_at(b, o + 8)?))
+        })
+        .collect::<Option<_>>()?;
+    Some(Fnt { line, width, height, cells, sts_path: c_string(b, sts_at)?, narc_path: c_string(b, narc_at)?, map, glyphs })
+}
+
+/// Les fichiers d'une police `.fnt` (chemins du ROM, sans `/` au début) : ses tuiles `.sts` et son `.narc` de palettes.
+pub fn fnt_companions(fnt: &[u8]) -> Option<(String, String)> {
+    let f = parse_fnt(fnt)?;
+    Some((f.sts_path, f.narc_path))
+}
+
+/// La police `.fnt` d'un `.sts` : `dossier/<Police>_spritetiles.sts` -> `dossier/<Police>.fnt`.
+pub fn sts_fnt_path(sts_path: &str) -> Option<String> {
+    let stem = sts_path.strip_suffix(".sts")?;
+    Some(format!("{}.fnt", stem.strip_suffix("_spritetiles")?))
+}
+
+/// La planche de lettres d'une police `.fnt` (voir `parse_fnt` : le `.fnt` donne pour chaque case de la planche la
+/// tuile du `.sts`), sur fond sombre, en couleurs de la première palette du `.narc` (la couleur normale ; les autres
+/// fichiers sont les variantes or, rouge, gris...). `loader(chemin)` lit le `.sts` et le `.narc` (chemins écrits dans
+/// le `.fnt`, ex. `shared/font/RatsSmallFont_spritetiles.sts`) ; sans palette, gris.
+pub fn fnt_sheet(fnt: &[u8], loader: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Rgba> {
+    let f = parse_fnt(fnt)?;
+    let sts = loader(&f.sts_path)?;
+    if !sts_ok(&sts) {
+        return None;
+    }
+    let pal = loader(&f.narc_path).and_then(|narc| {
+        let e = nds_nitro::narc::read(&narc).ok()?.into_iter().next()?;
+        read_pal(narc.get(e.start..e.end)?)
+    });
+    let colors = font_colors(pal.as_ref());
+    let (w, h) = (f.width * 8, f.height * 8);
+    let mut img = Rgba { width: w as u32, height: h as u32, data: FONT_BG.repeat(w * h) };
+    let mut drawn = 0;
+    for (i, &word) in f.cells.iter().enumerate() {
+        if word == 0 {
+            continue;
+        }
+        let Some(t) = sts_tile(&sts, word) else { continue };
+        put_tile(&mut img, &t, &colors, (i % f.width) * 8, (i / f.width) * 8);
+        drawn += 1;
+    }
+    (drawn > 0).then_some(img)
+}
+
+/// Les métriques d'une police `.fnt` en texte : taille de la planche, hauteur de ligne, et chaque lettre (caractère,
+/// place dans la planche, taille en tuiles, avance).
+pub fn fnt_text(fnt: &[u8]) -> Option<Vec<String>> {
+    let f = parse_fnt(fnt)?;
+    let mut out = vec![
+        format!("Police .fnt : {} lettres, ligne de {} points", f.glyphs.len(), f.line),
+        format!("Planche de {} x {} tuiles ({} x {} points)", f.width, f.height, f.width * 8, f.height * 8),
+        format!("Tuiles : {}", f.sts_path),
+        format!("Palettes : {}", f.narc_path),
+        format!("{} caractères dans la table", f.map.iter().filter(|&&g| g != 0xffff).count()),
+        String::new(),
+    ];
+    for &(c, x, y, cols, rows, adv) in &f.glyphs {
+        let ch = char::from_u32(c).filter(|c| !c.is_control()).map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+        out.push(format!("  {c:>3} {ch:<2} case ({x:>2}, {y:>2})  {cols} x {rows} tuiles  avance {adv}"));
+    }
+    Some(out)
 }

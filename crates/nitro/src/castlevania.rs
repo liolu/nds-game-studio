@@ -475,6 +475,37 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
         }
     }
 
+    // --- Listes de chargement des ennemis : la palette y est donnée sans ambiguïté (la 1re liste gagne quand une
+    // page sert à plusieurs ennemis de couleurs différentes).
+    let mut al_sprites: HashMap<String, (Vec<(Vec<u16>, String)>, Vec<String>)> = HashMap::new();
+    {
+        // page -> palettes des listes où elle paraît
+        let mut per_page: HashMap<String, Vec<(Vec<u16>, String)>> = HashMap::new();
+        let mut order = Vec::new();
+        for (c, src, pg, sp) in asset_lists(&mods, &files) {
+            for s in &sp {
+                let e = al_sprites.entry(s.clone()).or_insert_with(|| (vec![], pg.clone()));
+                e.0.push((c.clone(), src.clone()));
+            }
+            for p in pg {
+                let e = per_page.entry(p.clone()).or_default();
+                if e.is_empty() {
+                    order.push(p);
+                }
+                e.push((c.clone(), src.clone()));
+            }
+        }
+        // une seule palette : elle gagne ; plusieurs (variantes de couleur d'un même ennemi) : la page garde celle
+        // déjà trouvée (celle du sprite qui la liste), sinon la 1re
+        for p in order {
+            let l = &per_page[&p];
+            let same = l.iter().all(|x| x.0 == l[0].0);
+            if same || !palettes.contains_key(&p) {
+                palettes.insert(p, PagePalette { colors: l[0].0.clone(), blocks: vec![], default_group: 0, source: l[0].1.clone() });
+            }
+        }
+    }
+
     // --- Sprites : l'adresse du sprite apparaît dans le code avec sa liste de pages et sa palette.
     let mut sprites = HashMap::new();
     let all_pages: Vec<&String> = {
@@ -519,11 +550,36 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
                 })
                 .map(|p| (*p).clone())
                 .collect();
+            // p_xxx_p.dat -> f_xxx??_p.dat (variante : suffixe après le n° de page)
+            if let Some((base, suf)) = s.rsplit_once('_').filter(|(b, x)| x.len() == 1 && !b.is_empty() && link.pages.is_empty()) {
+                let tail = format!("_{suf}.dat");
+                link.pages = all_pages
+                    .iter()
+                    .filter(|p| {
+                        let b = p.rsplit('/').next().unwrap_or("");
+                        b.strip_prefix("f_").and_then(|r| r.strip_prefix(base)).and_then(|r| r.strip_suffix(tail.as_str())).map(|m| !m.is_empty() && m.chars().all(|c| c.is_ascii_hexdigit())).unwrap_or(false)
+                    })
+                    .map(|p| (*p).clone())
+                    .collect();
+            }
             link.source = "pages du même nom".into();
         }
         if let Some((d, c, src)) = idx_links.sprites.get(&f.path) {
             if best_pal.as_ref().map(|b| *d < b.0).unwrap_or(true) {
                 best_pal = Some((*d, c.clone(), src.clone()));
+            }
+        }
+        if let Some((pals, pg)) = al_sprites.get(&f.path) {
+            // pages : celles de la liste de chargement quand le code ni le nom n'en donnent
+            if link.pages.is_empty() && !pg.is_empty() {
+                link.pages = pg.clone();
+                link.source = "pages de la liste de chargement".into();
+            }
+            // plusieurs listes (variantes de couleur) : garder la palette trouvée si elle en est une
+            if !best_pal.as_ref().map(|b| pals.iter().any(|x| x.0 == b.1)).unwrap_or(false) {
+                if let Some((c, src)) = pals.first() {
+                    best_pal = Some((0, c.clone(), src.clone()));
+                }
             }
         }
         if let Some(p) = &best_pal {
@@ -616,6 +672,30 @@ pub fn index(rom: &[u8]) -> Option<CvIndex> {
             pal.default_group = total.iter().max_by_key(|(g, n)| (**n, std::cmp::Reverse(**g))).map(|(g, _)| *g).unwrap_or(0);
         }
     }
+    code_sprite_groups(&mods, &files, &pages, &mut palettes);
+    // pages d'une langue (`_e`, `_f`... avant `.dat`) : même rangement que leurs sœurs des autres langues, donc mêmes
+    // groupes de couleurs que la sœur qui les a trouvés (même palette)
+    let lang_key = |p: &str| -> Option<String> {
+        let b = p.strip_suffix(".dat")?.as_bytes();
+        let n = b.len();
+        (n > 2 && b[n - 2] == b'_' && b"efgijsu".contains(&b[n - 1])).then(|| String::from_utf8_lossy(&b[..n - 1]).to_string())
+    };
+    let mut lang_blocks: HashMap<String, PagePalette> = HashMap::new();
+    let mut keys: Vec<&String> = palettes.keys().collect();
+    keys.sort();
+    for p in keys {
+        if let Some(k) = lang_key(p).filter(|_| !palettes[p].blocks.is_empty()) {
+            lang_blocks.entry(k).or_insert_with(|| palettes[p].clone());
+        }
+    }
+    for (p, pal) in palettes.iter_mut() {
+        if let Some(src) = lang_key(p).and_then(|k| lang_blocks.get(&k)) {
+            if pal.blocks.is_empty() && pal.colors == src.colors {
+                pal.blocks = src.blocks.clone();
+                pal.default_group = src.default_group;
+            }
+        }
+    }
     // sprites encore sans palette : celle de leurs pages
     for l in sprites.values_mut() {
         if l.colors.is_none() {
@@ -701,6 +781,153 @@ fn icon_groups(mods: &[Module], files: &[FileEntry], pages: &HashMap<String, Pag
             pal.source = format!("{} ; groupes par les tables des objets", pal.source);
         }
     }
+}
+
+/// Sprites rangés dans le programme (menus, écrans fixes) : un descripteur (nombre d'images u16, u16, pointeur vers
+/// les images) dont les images (12 octets : u8, u8, nombre de zones, nombre de morceaux, pointeur des zones, pointeur
+/// des morceaux) pointent vers des morceaux de 16 octets comme ceux des sprites `so/`. Le pointeur du descripteur est
+/// rangé à 4 mots au plus d'une suite de n° de pages : le n° de page des morceaux y renvoie. Chaque bloc 16x16 de ces
+/// pages prend le groupe de couleurs des morceaux qui le montrent.
+fn code_sprite_groups(mods: &[Module], files: &[FileEntry], pages: &HashMap<String, PageInfo>, palettes: &mut HashMap<String, PagePalette>) {
+    let nf = files.len() as u32;
+    let find = |mi: usize, a: u32, len: usize| -> Option<&Module> { [&mods[mi], &mods[0]].into_iter().find(|x| x.has(a, len)) };
+    let mut votes: HashMap<String, Vec<HashMap<u16, u32>>> = HashMap::new();
+    for (mi, m) in mods.iter().enumerate() {
+        let nw = m.data.len() / 4;
+        let w = |k: usize| u32_at(&m.data, 4 * k).unwrap_or(0);
+        for k in 0..nw {
+            let v = w(k);
+            if v & 3 != 0 || !(0x0200_0000..0x0240_0000).contains(&v) {
+                continue;
+            }
+            let Some(dm) = find(mi, v, 8) else { continue };
+            let (c, fptr) = (dm.u32(v).unwrap_or(0), dm.u32(v + 4).unwrap_or(0));
+            let n = (c & 0xffff) as usize;
+            if !(1..=64).contains(&n) || c >> 16 > 4 {
+                continue;
+            }
+            let Some(fm) = [dm, &mods[0]].into_iter().find(|x| x.has(fptr, 12 * n)) else { continue };
+            let mut parts: Vec<(u8, u8, u32, u32, u32, u32)> = Vec::new();
+            let ok = (0..n).all(|i| {
+                let f = fptr + 12 * i as u32;
+                let (b0, pp) = (fm.u32(f).unwrap_or(0), fm.u32(f + 8).unwrap_or(0));
+                let np = (b0 >> 24) as usize;
+                if np == 0 || np > 128 {
+                    return false;
+                }
+                let Some(pm) = [fm, &mods[0]].into_iter().find(|x| x.has(pp, 16 * np)) else { return false };
+                (0..np).all(|j| {
+                    let Some(b) = pm.bytes(pp + 16 * j as u32, 16) else { return false };
+                    let (gx, gy, pw, ph) = (u16_at(b, 4).unwrap_or(0) as u32, u16_at(b, 6).unwrap_or(0) as u32, u16_at(b, 8).unwrap_or(0) as u32, u16_at(b, 10).unwrap_or(0) as u32);
+                    let ok = (1..=256).contains(&pw) && (1..=256).contains(&ph) && pw % 8 == 0 && ph % 8 == 0 && gx + pw <= 256 && gy + ph <= 256 && b[12] < 16 && b[14] < 16;
+                    if ok {
+                        parts.push((b[12], b[14], gx, gy, pw, ph));
+                    }
+                    ok
+                })
+            });
+            if !ok {
+                continue;
+            }
+            // une seule suite de n° de pages autour du pointeur
+            let is_pg = |j: usize| j < nw && w(j) > 0 && w(j) < nf && files[w(j) as usize].kind == 1;
+            let near: Vec<usize> = (k.saturating_sub(4)..=(k + 4).min(nw.saturating_sub(1))).filter(|&j| is_pg(j)).collect();
+            if near.is_empty() {
+                continue;
+            }
+            if near.windows(2).any(|p| p[1] != p[0] + 1) {
+                continue;
+            }
+            let run: Vec<String> = near.iter().map(|&j| files[w(j) as usize].path.clone()).collect();
+            if parts.iter().any(|p| p.0 as usize >= run.len()) {
+                continue;
+            }
+            for (pg, grp, x0, y0, pw, ph) in parts {
+                let name = &run[pg as usize];
+                let Some(info) = pages.get(name) else { continue };
+                if info.bpp8 {
+                    continue;
+                }
+                let bw = (info.width / 16) as usize;
+                let nb = bw * (info.height / 16) as usize;
+                let vv = votes.entry(name.clone()).or_insert_with(|| vec![HashMap::new(); nb]);
+                let (x1, y1) = ((x0 + pw).min(info.width), (y0 + ph).min(info.height));
+                for by in y0 / 16..y1.div_ceil(16) {
+                    for bx in x0 / 16..x1.div_ceil(16) {
+                        let ov = (x1.min(bx * 16 + 16).saturating_sub(x0.max(bx * 16))) * (y1.min(by * 16 + 16).saturating_sub(y0.max(by * 16)));
+                        if let Some(b) = vv.get_mut(by as usize * bw + bx as usize) {
+                            *b.entry(grp as u16).or_default() += ov;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (name, v) in votes {
+        let Some(pal) = palettes.get_mut(&name) else { continue };
+        let ng = (pal.colors.len() / 16) as u16;
+        if !pal.blocks.is_empty() || ng < 2 || v.iter().flat_map(|b| b.keys()).any(|&g| g >= ng) {
+            continue;
+        }
+        let mut total: HashMap<u16, u32> = HashMap::new();
+        pal.blocks = v
+            .iter()
+            .map(|b| {
+                for (&g, &n) in b {
+                    *total.entry(g).or_default() += n;
+                }
+                b.iter().max_by_key(|(g, n)| (**n, std::cmp::Reverse(**g))).map(|(g, _)| *g as i16).unwrap_or(-1)
+            })
+            .collect();
+        pal.default_group = total.iter().max_by_key(|(g, n)| (**n, std::cmp::Reverse(**g))).map(|(g, _)| *g).unwrap_or(0);
+        pal.source = format!("{} ; groupes par un sprite du programme", pal.source);
+    }
+}
+
+/// Listes de chargement des ennemis et des boss : couples (valeur u32, sorte u32) terminés par (0xFFFFFFFF, 0) ;
+/// sorte 1 = n° de page, 2 = n° de sprite ou de squelette, 3 = adresse de la palette. Rend, pour chaque liste qui a
+/// une seule palette : (couleurs, source, pages, sprites).
+fn asset_lists(mods: &[Module], files: &[FileEntry]) -> Vec<(Vec<u16>, String, Vec<String>, Vec<String>)> {
+    let nf = files.len() as u32;
+    let mut out = Vec::new();
+    for m in mods {
+        let nw = m.data.len() / 4;
+        let w = |k: usize| u32_at(&m.data, 4 * k).unwrap_or(0);
+        for k in 0..nw.saturating_sub(1) {
+            if w(k) != u32::MAX || w(k + 1) != 0 {
+                continue;
+            }
+            let (mut pages, mut sprites, mut pals) = (Vec::new(), Vec::new(), Vec::new());
+            let mut j = k;
+            while j >= 2 {
+                let (v, t) = (w(j - 2), w(j - 1));
+                match t {
+                    1 if v > 0 && v < nf && files[v as usize].kind == 1 => pages.push(files[v as usize].path.clone()),
+                    2 if v > 0 && v < nf && files[v as usize].path.starts_with("so/") => sprites.push(files[v as usize].path.clone()),
+                    2 if v > 0 && v < nf && files[v as usize].path.starts_with("jnt/") => {}
+                    3 if (0x0200_0000..0x0240_0000).contains(&v) => {
+                        // overlays chargés à la même adresse : l'ARM9 d'abord, sinon la plus longue liste valable
+                        let c = palette_list(&mods[0], v).map(|c| (c, "arm9".to_string())).or_else(|| {
+                            mods.iter().filter(|x| x.has(v, 4)).filter_map(|x| palette_list(x, v).map(|c| (c, x.name.clone()))).max_by_key(|c| c.0.len())
+                        });
+                        match c {
+                            Some((c, name)) => pals.push((c, format!("{name}:{v:08x}"))),
+                            None => break,
+                        }
+                    }
+                    _ => break,
+                }
+                j -= 2;
+            }
+            if pals.len() == 1 && (!pages.is_empty() || !sprites.is_empty()) {
+                let (c, src) = pals.pop().unwrap_or_default();
+                pages.reverse();
+                sprites.reverse();
+                out.push((c, format!("liste de chargement {}:{:08x}, palette {src}", m.name, m.ram + 4 * j as u32), pages, sprites));
+            }
+        }
+    }
+    out
 }
 
 /// Liens trouvés par les n° de fichiers : chemin -> (distance en mots, couleurs, source).
@@ -799,6 +1026,15 @@ fn index_links(mods: &[Module], files: &[FileEntry], refs: &HashMap<u32, Vec<(us
                     for (i, p) in run.iter().enumerate() {
                         if let Some((c, src)) = pal_any((e + 1 + i) as isize) {
                             put(&mut out.sprites, p, 0, &c, format!("table {}:{:08x}, palette {src}", m.name, m.ram + 4 * s as u32));
+                        }
+                    }
+                    continue;
+                }
+                // n palettes juste avant n n° de sprites : même ordre (pool de constantes d'un menu)
+                if n >= 2 && s >= n && (0..n).all(|i| pal((s - n + i) as isize).is_some()) {
+                    for (i, p) in run.iter().enumerate() {
+                        if let Some((c, src)) = pal((s - n + i) as isize) {
+                            put(&mut out.sprites, p, 0, &c, format!("n° de fichier {}:{:08x} (palettes dans le même ordre), palette {src}", m.name, m.ram + 4 * s as u32));
                         }
                     }
                     continue;

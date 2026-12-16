@@ -5,8 +5,8 @@
 //! une piste d'animation vise un os par son numéro dans cette liste, l'os est le nœud de type 4 de même nom dans
 //! la scène. Une clé remplace la rotation et la translation locales de l'os (celles écrites dans le `.hsg`).
 //!
-//! Ce fichier ne dépend que de l'API publique de `nds_nitro` ; la lecture de scène est une copie de celle de
-//! `ratatouille.rs` (nœuds, maillages, maillages à os) avec un seul ajout : la pose des os nommés.
+//! Ce fichier ne dépend que de l'API publique de `nds_nitro` ; la scène posée est lue par
+//! `nds_nitro::ratatouille::read_hsg_posed`.
 
 use nds_nitro::model3d::ModelOut;
 use nds_nitro::Rgba;
@@ -142,8 +142,13 @@ pub struct Hsa {
     pub duration: u32,
     /// Nombre d'images (durée / 16 + 1).
     pub frames: usize,
-    /// Nombre d'enregistrements de 6 octets « événements » (déplacement de la racine ? tous à 0 chez Remy).
+    /// Nombre d'enregistrements de 6 octets : déplacement de l'acteur d'une image à la suivante.
     pub events: usize,
+    /// Déplacement de l'acteur (racine) entre chaque image et la suivante, 3 x i16 en 4.12 (ici 1.0 = 4096, axe y
+    /// du jeu, négatif = vers l'avant) : -141 par image pour `remy_walk_2leg`, -261 pour
+    /// `remy_run_4leg`, des poussées pour `remy_knockback` ; à 0 pour les animations sur place. La scène posée reste
+    /// sur place (comme la caméra du jeu qui suit l'acteur) ; voir [`Hsa::root_offset`].
+    pub motion: Vec<[f32; 3]>,
     trans_keys: Vec<Vec<Key>>,
     rot_keys: Vec<Vec<Key>>,
     axes: Vec<[f32; 3]>,
@@ -161,6 +166,12 @@ fn quat4(b: &[u8], o: usize) -> Option<[f32; 4]> {
 /// Translation d'animation : 3 x i16 en unités de 1/512 (x 8 = unités 4.12 du `.hsg`).
 fn trans3(b: &[u8], o: usize) -> Option<[f32; 3]> {
     Some([i16_at(b, o)? as f32 * 8.0 / 4096.0, i16_at(b, o + 2)? as f32 * 8.0 / 4096.0, i16_at(b, o + 4)? as f32 * 8.0 / 4096.0])
+}
+
+/// Déplacement de la racine : 3 x i16 en 4.12 (pas en 1/512 comme les translations : en 1/512 Remy ferait
+/// 9 fois sa longueur par pas de marche, en 4.12 une longueur de corps par cycle de 20 images).
+fn motion3(b: &[u8], o: usize) -> Option<[f32; 3]> {
+    Some([i16_at(b, o)? as f32 / 4096.0, i16_at(b, o + 2)? as f32 / 4096.0, i16_at(b, o + 4)? as f32 / 4096.0])
 }
 
 /// Lit une animation `.hsa` (après le gzip maison).
@@ -207,6 +218,7 @@ pub fn read_hsa(file: &[u8]) -> Option<Hsa> {
         duration: 0,
         frames: 1,
         events: 0,
+        motion: Vec::new(),
         trans_keys: Vec::new(),
         rot_keys: Vec::new(),
         axes: Vec::new(),
@@ -219,6 +231,7 @@ pub fn read_hsa(file: &[u8]) -> Option<Hsa> {
     if streamed {
         hsa.duration = u16_at(b, o)? as u32;
         hsa.events = u16_at(b, o + 2)? as usize;
+        hsa.motion = (0..hsa.events).map(|i| motion3(b, o + 4 + i * 6)).collect::<Option<_>>()?;
         o += 4 + hsa.events * 6;
         let at = u32_at(b, o)? as usize;
         hsa.frames = (hsa.duration / TIME_PER_FRAME) as usize + 1;
@@ -276,8 +289,9 @@ pub fn read_hsa(file: &[u8]) -> Option<Hsa> {
     let (at, c) = list(&mut o, 2)?;
     hsa.steps = (0..c).map(|i| u16_at(b, at + i * 2).map(|v| v as f32 / 4096.0)).collect::<Option<_>>()?;
     if o < b.len() {
-        let (_, c) = list(&mut o, 6)?;
+        let (at, c) = list(&mut o, 6)?;
         hsa.events = c;
+        hsa.motion = (0..c).map(|i| motion3(b, at + i * 6)).collect::<Option<_>>()?;
     }
     Some(hsa)
 }
@@ -305,6 +319,18 @@ impl Hsa {
             }
             _ => None,
         }
+    }
+
+    /// Déplacement total de l'acteur depuis l'image 0 jusqu'à l'image `frame` (somme des déplacements par image,
+    /// 1.0 = 4096) : à ajouter à la racine pour voir l'acteur avancer.
+    pub fn root_offset(&self, frame: usize) -> [f32; 3] {
+        let mut t = [0.0f32; 3];
+        for m in self.motion.iter().take(frame) {
+            for i in 0..3 {
+                t[i] += m[i];
+            }
+        }
+        t
     }
 
     /// Clé courante et facteur vers la suivante.
@@ -378,8 +404,14 @@ pub fn hsa_text_named(hsa: &[u8], hat: Option<&[u8]>) -> Option<Vec<String>> {
         ),
         format!("{} pistes (os animés)", h.bones.len()),
     ];
-    if h.events > 0 {
-        out.push(format!("{} enregistrements de 6 octets (déplacement ?)", h.events));
+    if h.motion.iter().any(|m| m.iter().any(|&v| v != 0.0)) {
+        let total = h.root_offset(h.motion.len());
+        out.push(format!(
+            "Déplacement de l'acteur : {:.3} x {:.3} x {:.3} sur l'animation (1.0 = 4096, y = avant), {} pas",
+            total[0], total[1], total[2], h.motion.len()
+        ));
+    } else if h.events > 0 {
+        out.push(format!("Sur place ({} pas de déplacement à 0)", h.events));
     }
     if !h.streamed {
         out.push(format!(
@@ -441,402 +473,6 @@ pub fn hsa_companions(hsa_path: &str, paths: &[&str], mut read: impl FnMut(&str)
     None
 }
 
-// --------------------------------------------------------------------------------------------
-//  Scène posée (copie de la lecture .hsg de ratatouille.rs, avec la pose des os)
-// --------------------------------------------------------------------------------------------
-
-type Mat = [[f32; 3]; 4];
-const IDENTITY: Mat = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]];
-
-fn quat_matrix(q: [f32; 4], t: [f32; 3]) -> Mat {
-    let [x, y, z, w] = normalize(q);
-    [
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * w), 2.0 * (x * z - y * w)],
-        [2.0 * (x * y - z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * w)],
-        [2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y)],
-        t,
-    ]
-}
-
-fn mat_mul(a: &Mat, b: &Mat) -> Mat {
-    let mut out = [[0.0; 3]; 4];
-    for r in 0..4 {
-        for c in 0..3 {
-            out[r][c] = (0..3).map(|k| a[r][k] * b[k][c]).sum::<f32>() + if r == 3 { b[3][c] } else { 0.0 };
-        }
-    }
-    out
-}
-
-/// Pose d'un os nommé : quaternion et translation (chacun facultatif : sinon ceux du `.hsg`).
-type Pose<'p> = &'p dyn Fn(&str) -> (Option<[f32; 4]>, Option<[f32; 3]>);
-
-struct Mesh {
-    name: String,
-    texture: String,
-    alpha: u8,
-    palette: String,
-    scale: [i32; 3],
-    center: [i32; 3],
-    matrix: Mat,
-    commands: std::ops::Range<usize>,
-    bones: Vec<Mat>,
-}
-
-struct Reader<'a, 'p> {
-    b: &'a [u8],
-    meshes: Vec<Mesh>,
-    depth: usize,
-    bones: Vec<(String, Mat)>,
-    pose: Pose<'p>,
-}
-
-impl Reader<'_, '_> {
-    fn string(&self, o: &mut usize) -> Option<String> {
-        let n = u16_at(self.b, *o)? as usize;
-        let s = self.b.get(*o + 2..*o + 2 + n)?;
-        *o += 2 + n;
-        Some(String::from_utf8_lossy(s).trim_end_matches('\0').to_string())
-    }
-
-    fn file_ref(&self, o: &mut usize) -> Option<String> {
-        let s = self.string(o)?;
-        if !s.is_empty() {
-            *o += 8;
-        }
-        Some(s)
-    }
-
-    fn mesh(&mut self, o: &mut usize, name: String, material: &(String, String, u8), matrix: &Mat, skinned: bool) -> Option<()> {
-        let b = self.b;
-        let v: Vec<i32> = (0..6).map(|i| i32_at(b, *o + i * 4)).collect::<Option<_>>()?;
-        *o += 24;
-        if b.get(*o..*o + 3)? != [0x0a, 0x04, 0x00] {
-            return None;
-        }
-        let n = u32_at(b, *o + 13)? as usize;
-        if n > 100_000 {
-            return None;
-        }
-        *o += 27 + n * 4 + 24;
-        let words = u32_at(b, *o)? as usize;
-        *o += 4;
-        let end = o.checked_add(words.checked_mul(4)?)?;
-        if end > b.len() {
-            return None;
-        }
-        self.meshes.push(Mesh {
-            name,
-            texture: material.0.clone(),
-            palette: material.1.clone(),
-            alpha: material.2,
-            scale: [v[0], v[1], v[2]],
-            center: [v[3], v[4], v[5]],
-            matrix: *matrix,
-            commands: *o..end,
-            bones: Vec::new(),
-        });
-        *o = end;
-        if skinned {
-            let count = u16_at(b, *o)?;
-            *o += 2;
-            let mut slots = Vec::new();
-            for _ in 0..count {
-                let bone = self.string(o)?;
-                slots.push(self.bones.iter().find(|(n, _)| *n == bone).map(|(_, m)| *m).unwrap_or(IDENTITY));
-            }
-            let records = u16_at(b, *o).unwrap_or(0);
-            *o += 2;
-            for _ in 0..records {
-                let n = *b.get(*o + 35)? as usize;
-                *o += 36 + n * 2;
-            }
-            *o = (*o + 2).min(b.len());
-            self.meshes.last_mut()?.bones = slots;
-        }
-        Some(())
-    }
-
-    fn node(&mut self, o: &mut usize, material: &(String, String, u8), matrix: &Mat) -> Option<()> {
-        self.depth += 1;
-        if self.depth > 400 {
-            return None;
-        }
-        let b = self.b;
-        let kind = *b.get(*o)?;
-        *o += 3;
-        let mut material = material.clone();
-        let mut matrix = *matrix;
-        match kind {
-            3 | 5 | 9 => {
-                let name = self.string(o)?;
-                match kind {
-                    3 => self.mesh(o, name, &material, &matrix, false)?,
-                    5 => {
-                        *o += 24;
-                        self.mesh(o, name, &material, &matrix, true)?
-                    }
-                    _ => {
-                        let tex = self.file_ref(o)?;
-                        let pal = self.file_ref(o)?;
-                        *o += 2;
-                        self.mesh(o, name, &(tex, pal, 31), &matrix, false)?
-                    }
-                }
-                self.depth -= 1;
-                return Some(());
-            }
-            6 => {
-                let _name = self.string(o)?;
-                *o += 4;
-                if *o < b.len() {
-                    self.node(o, &material, &matrix)?;
-                }
-                self.depth -= 1;
-                return Some(());
-            }
-            0 | 7 => {
-                if kind == 7 {
-                    *o += 20;
-                }
-                let m: Vec<f32> = (0..12).map(|i| i32_at(b, *o + i * 4).map(|v| v as f32 / 4096.0)).collect::<Option<_>>()?;
-                let local = [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]], [m[9], m[10], m[11]]];
-                matrix = mat_mul(&local, &matrix);
-                *o += 72;
-            }
-            4 => {
-                // Os : quaternion (4 x i32, 1.0 = 1 << 22) puis translation (3 x i32, 4.12), remplacés par la pose
-                let q: Vec<f32> = (0..4).map(|i| i32_at(b, *o + i * 4).map(|v| v as f32 / 4194304.0)).collect::<Option<_>>()?;
-                let t: Vec<f32> = (0..3).map(|i| i32_at(b, *o + 16 + i * 4).map(|v| v as f32 / 4096.0)).collect::<Option<_>>()?;
-                let mut p = *o + 30;
-                let name = self.string(&mut p)?;
-                let (pq, pt) = (self.pose)(&name);
-                let local = quat_matrix(pq.unwrap_or([q[0], q[1], q[2], q[3]]), pt.unwrap_or([t[0], t[1], t[2]]));
-                matrix = mat_mul(&local, &matrix);
-                *o += 28;
-                self.bones.push((name, matrix));
-            }
-            8 => *o += 8,
-            10 => {
-                let ani = self.string(o)?;
-                *o += 2;
-                material = (ani, String::new(), 31);
-            }
-            1 => {
-                let tex = self.file_ref(o)?;
-                let pal = self.file_ref(o)?;
-                let flags = u16_at(b, *o)?;
-                *o += 2;
-                if flags & 1 != 0 {
-                    *o += 9;
-                }
-                let alpha = *b.get(*o)? & 31;
-                *o += 1;
-                material = (tex, pal, alpha);
-            }
-            _ => return None,
-        }
-        *o += 2;
-        if *o >= b.len() {
-            *o = b.len();
-            self.depth -= 1;
-            return Some(());
-        }
-        let _name = self.string(o)?;
-        let children = u16_at(b, *o)?;
-        *o += 2;
-        for _ in 0..children {
-            if *o >= b.len() {
-                break;
-            }
-            self.node(o, &material, &matrix)?;
-        }
-        self.depth -= 1;
-        Some(())
-    }
-}
-
-fn meshes(file: &[u8], pose: Pose) -> Vec<Mesh> {
-    let mut r = Reader { b: file, meshes: Vec::new(), depth: 0, bones: Vec::new(), pose };
-    let mut o = 0;
-    let _ = (|| {
-        if *file.first()? == 0xf1 {
-            o = 1;
-            let path = r.string(&mut o)?;
-            if path.len() > 1 {
-                r.string(&mut o)?;
-            } else {
-                o += 1;
-            }
-        }
-        let none = (String::new(), String::new(), 31u8);
-        r.node(&mut o, &none, &IDENTITY)
-    })();
-    r.meshes
-}
-
-fn gx_params(op: u8) -> i32 {
-    match op {
-        0x00 | 0x11 | 0x15 | 0x41 => 0,
-        0x10 | 0x12 | 0x13 | 0x14 | 0x20..=0x22 | 0x24..=0x2b | 0x30..=0x34 | 0x40 | 0x50 | 0x60 | 0x72 => 1,
-        0x23 => 2,
-        0x1b | 0x1c => 3,
-        0x16 | 0x18 => 16,
-        0x17 | 0x19 => 12,
-        0x1a => 9,
-        0x70 => 3,
-        0x71 => 2,
-        _ => -1,
-    }
-}
-
-fn keep_geometry(dl: &[u8]) -> Option<Vec<u8>> {
-    let mut kept: Vec<(u8, &[u8])> = Vec::new();
-    let mut o = 0;
-    while o + 4 <= dl.len() {
-        let ops = &dl[o..o + 4];
-        o += 4;
-        for &op in ops {
-            let n = gx_params(op);
-            if n < 0 {
-                return None;
-            }
-            let params = dl.get(o..o + n as usize * 4)?;
-            o += n as usize * 4;
-            if matches!(op, 0x14 | 0x1b | 0x20..=0x28 | 0x40 | 0x41) {
-                kept.push((op, params));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for group in kept.chunks(4) {
-        let mut ops = [0u8; 4];
-        for (i, (op, _)) in group.iter().enumerate() {
-            ops[i] = *op;
-        }
-        out.extend_from_slice(&ops);
-        for (_, params) in group {
-            out.extend_from_slice(params);
-        }
-    }
-    Some(out)
-}
-
-fn skinned_model(cmds: &[u8], mesh: &Mesh, texture: Option<Rgba>) -> Option<ModelOut> {
-    use nds_nitro::model3d::{MaterialOut, Part};
-    use nds_nitro::nds::gpu_cmds::{CmdParser, GpuCmd};
-    let (tw, th) = texture.as_ref().map_or((1.0, 1.0), |t| (t.width.max(1) as f64, t.height.max(1) as f64));
-    let mut part = Part { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), colors: Vec::new(), indices: Vec::new(), material: 0, lit: false };
-    let mut m = mesh.bones.first().copied().unwrap_or(IDENTITY);
-    let (mut uv, mut normal, mut color) = ([0.0f32; 2], [0.0f32; 3], [1.0f32; 4]);
-    let (mut prim, mut first) = (0u32, 0u32);
-    let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
-    let close = |prim: u32, first: u32, end: u32, idx: &mut Vec<u32>| {
-        let n = end.saturating_sub(first);
-        match prim {
-            0 => idx.extend(first..first + n / 3 * 3),
-            1 => (0..n / 4).for_each(|q| {
-                let a = first + q * 4;
-                idx.extend([a, a + 1, a + 2, a, a + 2, a + 3]);
-            }),
-            2 => (0..n.saturating_sub(2)).for_each(|t| {
-                let a = first + t;
-                idx.extend(if t % 2 == 0 { [a, a + 1, a + 2] } else { [a + 1, a, a + 2] });
-            }),
-            _ => (0..n.saturating_sub(2) / 2).for_each(|q| {
-                let a = first + q * 2;
-                idx.extend([a, a + 1, a + 3, a, a + 3, a + 2]);
-            }),
-        }
-    };
-    for cmd in CmdParser::new(cmds) {
-        let Ok(cmd) = cmd else { break };
-        match cmd {
-            GpuCmd::Restore { idx } => {
-                m = (idx as usize).checked_sub(1).and_then(|i| mesh.bones.get(i)).copied().unwrap_or(IDENTITY);
-            }
-            GpuCmd::Begin { prim_type } => {
-                close(prim, first, part.positions.len() as u32, &mut part.indices);
-                prim = prim_type;
-                first = part.positions.len() as u32;
-            }
-            GpuCmd::End => {
-                close(prim, first, part.positions.len() as u32, &mut part.indices);
-                first = part.positions.len() as u32;
-            }
-            GpuCmd::TexCoord { texcoord } => uv = [(texcoord.x / tw) as f32, (texcoord.y / th) as f32],
-            GpuCmd::Color { color: c } => {
-                color = [c.x, c.y, c.z, 1.0];
-                normal = [0.0; 3];
-            }
-            GpuCmd::Normal { normal: n } => {
-                let l = (n.x * n.x + n.y * n.y + n.z * n.z).sqrt().max(1e-9);
-                let n = [n.x / l, n.y / l, n.z / l].map(|v| v as f32);
-                normal = std::array::from_fn(|c| n[0] * m[0][c] + n[1] * m[1][c] + n[2] * m[2][c]);
-                color = [1.0; 4];
-                part.lit = true;
-            }
-            GpuCmd::Vertex { position } => {
-                let p = [position.x as f32, position.y as f32, position.z as f32];
-                let local: [f32; 3] = std::array::from_fn(|i| (p[i] * mesh.scale[i] as f32 + mesh.center[i] as f32) / 8.0 / 4096.0);
-                let at: [f32; 3] = std::array::from_fn(|c| local[0] * m[0][c] + local[1] * m[1][c] + local[2] * m[2][c] + m[3][c]);
-                for i in 0..3 {
-                    min[i] = min[i].min(at[i]);
-                    max[i] = max[i].max(at[i]);
-                }
-                part.positions.push(at);
-                part.normals.push(normal);
-                part.uvs.push(uv);
-                part.colors.push(color);
-            }
-            _ => {}
-        }
-    }
-    close(prim, first, part.positions.len() as u32, &mut part.indices);
-    if part.indices.is_empty() {
-        return None;
-    }
-    let (vertex_count, triangle_count) = (part.positions.len(), part.indices.len() / 3);
-    let material = MaterialOut { name: mesh.name.clone(), texture, texture_name: None, repeat_s: true, repeat_t: true, mirror_s: false, mirror_t: false, alpha: 1.0, cull_back: false };
-    Some(ModelOut { name: mesh.name.clone(), parts: vec![part], materials: vec![material], min, max, vertex_count, triangle_count, warnings: Vec::new() })
-}
-
-/// Le modèle d'une scène `.hsg` déjà décompressée, os posés par `pose` (voir `ratatouille::read_hsg`).
-fn posed_model(file: &[u8], name: &str, texture_of: &mut dyn FnMut(&str, &str) -> Option<Rgba>, pose: Pose) -> Option<ModelOut> {
-    let mut models = Vec::new();
-    for mesh in meshes(file, pose) {
-        let texture = if mesh.texture.is_empty() { None } else { texture_of(&mesh.texture, &mesh.palette) };
-        let Some(cmds) = file.get(mesh.commands.clone()).and_then(keep_geometry) else { continue };
-        let mut model = if !mesh.bones.is_empty() {
-            let Some(model) = skinned_model(&cmds, &mesh, texture) else { continue };
-            model
-        } else {
-            let Ok(mut model) = nds_nitro::gx_mesh::read_commands(&cmds, texture, &mesh.name) else { continue };
-            let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
-            for part in &mut model.parts {
-                for p in &mut part.positions {
-                    let local: [f32; 3] = std::array::from_fn(|i| (p[i] * mesh.scale[i] as f32 + mesh.center[i] as f32) / 8.0 / 4096.0);
-                    let m = &mesh.matrix;
-                    *p = std::array::from_fn(|c| local[0] * m[0][c] + local[1] * m[1][c] + local[2] * m[2][c] + m[3][c]);
-                    for i in 0..3 {
-                        min[i] = min[i].min(p[i]);
-                        max[i] = max[i].max(p[i]);
-                    }
-                }
-            }
-            model.min = min;
-            model.max = max;
-            model
-        };
-        for mat in &mut model.materials {
-            mat.texture_name = Some(mesh.texture.clone());
-            mat.alpha = mesh.alpha as f32 / 31.0;
-        }
-        models.push(model);
-    }
-    nds_nitro::gx_mesh::merge(name, models)
-}
-
 /// Les modèles posés de chaque image d'une animation `.hsa` appliquée à la scène `.hsg` de l'acteur, avec la table
 /// `.hat` (noms des os des pistes). `texture_of(tex, pal)` comme pour `ratatouille::read_hsg`.
 pub fn hsa_models(hsa: &[u8], hat: &[u8], hsg: &[u8], hsg_name: &str, mut texture_of: impl FnMut(&str, &str) -> Option<Rgba>) -> Option<Vec<ModelOut>> {
@@ -862,7 +498,7 @@ pub fn hsa_models(hsa: &[u8], hat: &[u8], hsg: &[u8], hsg_name: &str, mut textur
                 None => (None, None),
             }
         };
-        out.push(posed_model(&file, hsg_name, &mut textures, &pose)?);
+        out.push(nds_nitro::ratatouille::read_hsg_posed(&file, hsg_name, &mut textures, Some(&pose))?);
     }
     Some(out)
 }
