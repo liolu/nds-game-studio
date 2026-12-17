@@ -55,4 +55,33 @@ fn main() {
     for l in etrian::idx_text(idx, Some(ndx)).unwrap().iter().take(8) {
         println!("  {}", l);
     }
+
+    // Les paquets FBIN `.bin` : sprites, textures, palettes
+    let png = |img: &nds_nitro::Rgba, name: &str| {
+        image::RgbaImage::from_raw(img.width, img.height, img.data.clone()).unwrap().save(out.join(name)).unwrap();
+    };
+    let (mut total, mut ok, mut parts_total, mut parts_ok) = (0, 0, 0, 0);
+    for e in list.iter().filter(|e| etrian::bin_kind(&e.path).is_some()) {
+        total += 1;
+        let pack = &bin[e.offset as usize..(e.offset + e.size) as usize];
+        let pal = etrian::palette_companion(&e.path).and_then(|c| list.iter().find(|f| f.path == c)).map(|f| &bin[f.offset as usize..(f.offset + f.size) as usize]);
+        let n = etrian::fbin_parts(pack).map(|p| p.len()).unwrap_or(0);
+        let mut good = 0;
+        for i in 0..n {
+            if etrian::bin_image(&e.path, pack, pal, Some(i)).is_some() {
+                good += 1;
+            }
+        }
+        parts_total += n;
+        parts_ok += good;
+        match etrian::bin_image(&e.path, pack, pal, None) {
+            Some(img) => {
+                ok += 1;
+                png(&img, &format!("bin_{}.png", e.path.replace('/', "_")));
+                println!("  {} {:?} {} morceaux, {} lus, palette {} -> {}x{}", e.path, etrian::bin_kind(&e.path).unwrap(), n, good, pal.is_some(), img.width, img.height);
+            }
+            None => println!("  {} ECHEC", e.path),
+        }
+    }
+    println!(".bin : {} paquets, {} lus ; morceaux {} / {}", total, ok, parts_ok, parts_total);
 }

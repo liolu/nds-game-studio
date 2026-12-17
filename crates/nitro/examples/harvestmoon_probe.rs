@@ -41,6 +41,18 @@ fn sheet(images: &[Rgba], width: u32) -> Rgba {
     out
 }
 
+fn scale(im: &Rgba, k: u32) -> Rgba {
+    let mut out = Rgba { width: im.width * k, height: im.height * k, data: vec![0; (im.width * k * im.height * k * 4) as usize] };
+    for y in 0..out.height {
+        for x in 0..out.width {
+            let s = (((y / k) * im.width + x / k) * 4) as usize;
+            let d = ((y * out.width + x) * 4) as usize;
+            out.data[d..d + 4].copy_from_slice(&im.data[s..s + 4]);
+        }
+    }
+    out
+}
+
 fn save(dir: &str, name: &str, img: &Rgba) {
     let path = format!("{dir}/{name}.png");
     image::save_buffer(&path, &img.data, img.width, img.height, image::ExtendedColorType::Rgba8).expect("png");
@@ -55,6 +67,70 @@ fn main() {
     let get = |p: &str| files.iter().find(|f| f.path == p).map(|f| rom[f.start..f.end].to_vec()).unwrap_or_default();
     let game = harvestmoon::obj_palettes(&get("chara/animal.bin"), &get("chara/character.bin"), &get("chara/enemy.bin"), &get("item/break.bin"), &get("effect/effect.bin"));
 
+    // Sons nommés, effect.bin, dropdata.bin (HM_NEW : seulement ces trois)
+    {
+        let sdat = get("sound/sound_data.sdat");
+        let sfiles = nds_nitro::sdat::files(&sdat).unwrap_or_default();
+        for p in ["sound/sound_data.sadl", "sound/sound_data.sarc"] {
+            let text = get(p);
+            let list = if p.ends_with("sadl") { harvestmoon::sadl_entries(&text, &sdat) } else { harvestmoon::sarc_entries(&text, &sdat) };
+            let defines = harvestmoon::sound_text(&text).iter().filter(|l| l.starts_with("#define")).count();
+            let mut kinds = std::collections::BTreeMap::new();
+            let mut same_name = 0;
+            for s in &list {
+                *kinds.entry(s.kind).or_insert(0) += 1;
+                if sfiles.get(s.file).and_then(|f| f.name.as_deref()) == Some(s.name.as_str()) {
+                    same_name += 1;
+                }
+            }
+            println!("{p}: {} defines, {} sons retrouves {kinds:?}, nom du membre SDAT identique : {same_name}", defines, list.len());
+            for s in list.iter().filter(|s| ["SPRING", "WAVE_BGM_SPRING", "BANK_SE_ALL", "DECIDE", "GC_MINKA2", "GROUP_BGM_SPRING", "WEDDING_BELL", "AGB_ENDING_KARI"].contains(&s.name.as_str())) {
+                let f = &sfiles[s.file];
+                let secs = match f.ext {
+                    "sseq" => (|| {
+                        let (bank, volume) = nds_nitro::sdat::sequence_settings(&sdat, f.start)?;
+                        let (bank_file, waves) = nds_nitro::sdat::bank_files(&sdat, bank)?;
+                        let inst = nds_nitro::sseq::read_bank(bank_file).ok()?;
+                        let snd = nds_nitro::sseq::render(nds_nitro::sseq::sequence_data(&sdat[f.start..f.end]).ok()?, 0, &inst, &waves, volume);
+                        Some(snd.samples.len() as f32 / snd.channels.max(1) as f32 / snd.rate.max(1) as f32)
+                    })(),
+                    "strm" => nds_nitro::sdat::read_strm(&sdat[f.start..f.end]).ok().map(|snd| snd.samples.len() as f32 / snd.channels.max(1) as f32 / snd.rate.max(1) as f32),
+                    "swar" => nds_nitro::sdat::swar_count(&sdat[f.start..f.end]).ok().map(|n| n as f32),
+                    _ => None,
+                };
+                println!("  {:20} {:5} n{:3} -> membre #{} {:?}.{} joue n{:?} : {secs:?} (s, ou nb d'ondes)", s.name, s.kind, s.number, s.file, f.name, f.ext, s.play);
+            }
+        }
+        let eff = get("effect/effect.bin");
+        match harvestmoon::effect_frames(&eff, &game) {
+            Some(v) => {
+                println!("effect/effect.bin: {} images 16x16", v.len());
+                let big: Vec<Rgba> = v.iter().map(|i| scale(i, 3)).collect();
+                save(out, "effect", &sheet(&big, 1000));
+            }
+            None => println!("effect/effect.bin: echec"),
+        }
+        match harvestmoon::dropdata_lines(&get("map/dropdata.bin")) {
+            Some(l) => {
+                println!("map/dropdata.bin: {} lignes", l.len());
+                for x in l.iter().take(6) {
+                    println!("  {x}");
+                }
+            }
+            None => println!("map/dropdata.bin: echec"),
+        }
+        match harvestmoon::item_icons(&get("item/item.bin")) {
+            Some(v) => {
+                println!("item/item.bin: {} icones ({} en 32x32)", v.len(), v.iter().filter(|i| i.width == 32).count());
+                let big: Vec<Rgba> = v.iter().map(|i| scale(i, 2)).collect();
+                save(out, "item_icons", &sheet(&big, 1400));
+            }
+            None => println!("item/item.bin: echec"),
+        }
+        if std::env::var("HM_NEW").is_ok() {
+            return;
+        }
+    }
     // HM_MAPS=0,7,8 : seulement ces cartes (essais rapides) ; HM_NOGROUND : sans ground.bin/mapextra.bin
     if let Ok(list) = std::env::var("HM_MAPS") {
         let f = get("map/map.bin");

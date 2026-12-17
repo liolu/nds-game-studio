@@ -50,6 +50,21 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   - Les messages `.bmg` en coréen s'affichent avec une police coréenne (Malgun Gothic) au lieu de carrés.
   - Les sons `.strm` dont la dernière voix finit au ras du fichier (Harvest Moon : `GC_MINKA2.strm`) ne durent
     plus « 0,0 s ».
+- **Assets (F6) : règles générales pour tous les jeux.** Un fichier que rien ne reconnaissait passe par des règles
+  communes : compression cachée derrière un petit en-tête, zlib, gzip, fichier Nitro collé après un en-tête, archive à
+  table de positions, texte (ASCII, UTF-16 sans marque, Shift-JIS), graphismes bruts annoncés par le nom (`_ncg`,
+  `_ncl`...), palettes sans en-tête reconnues par extension, images TGA, bannières DS. Sur les 108 jeux essayés :
+  30 500 fichiers de plus se regardent (287 238 → 317 741), aucun format ne recule.
+- **Assets (F6) : une archive de son `.sdat` se joue** (tous les jeux) : un clic joue sa première musique, le choix
+  passe aux suivantes ; ses fichiers restent dans la liste.
+- **Assets (F6) : encore des formats maison.**
+  - Harvest Moon DS : `.sadl` = la liste des 228 sons du jeu, chacun jouable avec son nom ; `effect.bin` (101 images
+    d'effets), `item.bin` (407 icônes d'objets), `dropdata.bin` (où les débris apparaissent sur la ferme, en texte).
+  - Etrian Odyssey III : les `.bin` de `Target.bin` (sprites de carte et de clavier, textures, palettes) se dessinent.
+  - Call of Duty: Modern Warfare 3 - Defiance : `FileData.bin` découpé en ses 2 685 fichiers avec leurs vrais noms ;
+    son `sound_all.sdat` se joue ; pièces de niveau en 3D avec leurs textures, collisions `.cvhm`, textures de
+    chaque niveau, écrans `.nscr` (palette devinée), textes du jeu `.strl`, générique `.crdb`, tables de sons et de
+    musiques, pièces `.roo`.
 - **Bouton Formats** : nouvelle colonne « dessinés » (fichiers vraiment montrés en image, son, 3D ou texte) et
   marque **[r]** pour un format qui ne donne qu'un résumé (tables, données) ; une légende explique les deux.
 - **Runtime natif : plus de jeux qui démarrent** (essais sans fenêtre, pas encore à l'écran par un joueur, ni

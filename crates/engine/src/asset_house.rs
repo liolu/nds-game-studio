@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nds_nitro::{castlevania, childrenofmana as com, decompress_any, dementium as dem, disgaea as dsg, etrian, fairytail as ft, harvestmoon as hm, ratatouille as rat, ratatouille_hsa as hsa, Kind};
+use nds_nitro::{callofduty as cod, castlevania, childrenofmana as com, decompress_any, dementium as dem, disgaea as dsg, etrian, fairytail as ft, harvestmoon as hm, ratatouille as rat, ratatouille_hsa as hsa, Kind};
 
 use super::{read_entry, sheet_wide, Choices, Decoded, Entry};
 use crate::i18n::{t, tr};
@@ -84,6 +84,9 @@ fn is_dementium(code: &str) -> bool {
 /// La sorte des fichiers propres au jeu ; les autres gardent la leur. `rom` : toute la rom, pour découper des fichiers
 /// en morceaux.
 pub fn classify(code: &str, rom: &[u8], entries: &mut Vec<Entry>) {
+    if is_cod_defiance(code) {
+        cod_classify(entries);
+    }
     if is_disgaea(code) {
         disgaea_classify(entries);
     }
@@ -110,8 +113,16 @@ pub fn classify(code: &str, rom: &[u8], entries: &mut Vec<Entry>) {
         let mut split = Vec::new();
         for e in entries.iter_mut().filter(|e| e.member.is_none()) {
             let lower = e.path.to_lowercase();
-            if lower.ends_with(".sadl") || lower.ends_with(".sarc") || (lower.starts_with("message/itemmsg") && lower.ends_with(".bin")) {
+            if lower.ends_with(".sadl") {
+                e.kind = Kind::HouseSound;
+                continue;
+            }
+            if lower.ends_with(".sarc") || lower == "map/dropdata.bin" || (lower.starts_with("message/itemmsg") && lower.ends_with(".bin")) {
                 e.kind = Kind::HouseText;
+                continue;
+            }
+            if lower == "effect/effect.bin" || lower == "item/item.bin" {
+                e.kind = Kind::HouseImage;
                 continue;
             }
             let Some(data) = rom.get(e.span.0..e.span.1) else { continue };
@@ -201,8 +212,21 @@ pub fn decode(entries: &[Entry], sel: usize, _c: &mut Choices, bytes: &[u8]) -> 
     let entry = &entries[sel];
     let code = code_of_file(&entry.rom);
     let unknown = || t!("no reader for this file in game {}", "pas de lecteur pour ce fichier dans le jeu {}", code);
+    // Règles générales, tous les jeux : image TGA, bannière de jeu DS
+    if entry.kind == Kind::HouseImage {
+        if let Some(rgba) = nds_nitro::generic::tga(bytes) {
+            return Ok(Decoded::Image { info: t!("TGA image {}x{}", "image TGA {}x{}", rgba.width, rgba.height), rgba });
+        }
+        if let Some((rgba, titles)) = nds_nitro::generic::banner(bytes) {
+            let title = titles.first().map(|t| t.replace('\n', " ")).unwrap_or_default();
+            return Ok(Decoded::Image { info: t!("DS banner: {}", "banniere DS : {}", title), rgba });
+        }
+    }
     if is_etrian3(&code) {
         return etrian_decode(entries, sel, bytes);
+    }
+    if is_cod_defiance(&code) {
+        return cod_decode(entries, sel, bytes);
     }
     if is_fairy_tail(&code) {
         return fairy_decode(entries, sel, _c, bytes);
@@ -476,6 +500,32 @@ fn hm_decode(entries: &[Entry], sel: usize, c: &mut Choices) -> Result<Decoded, 
     let file = whole_file(entry)?;
     let lower = entry.path.to_lowercase();
     if entry.member.is_none() {
+        if lower.ends_with(".sadl") {
+            // Chaque nom de la liste désigne un son de sound_data.sdat : on joue celui choisi
+            let sdat = super::unpacked(&load_by_path(entries, "sound/sound_data.sdat").unwrap_or_default());
+            let playable = super::sdat_playable(&sdat);
+            let named: Vec<(String, usize)> = hm::sadl_entries(&file, &sdat).into_iter().filter_map(|s| Some((s.name, s.play?))).collect();
+            if !named.is_empty() {
+                c.anims = named.len();
+                c.anim = c.anim.min(c.anims - 1);
+                let (name, n) = &named[c.anim];
+                let extra = t!("{} ({} of {}), ", "{} ({} sur {}), ", name, c.anim + 1, c.anims);
+                let sound = playable.get(*n).and_then(|f| super::sdat_sound(&sdat, f)).ok_or(tr("sound not playable", "son non jouable"))?;
+                return Ok(super::audio(sound, extra));
+            }
+        }
+        if lower == "effect/effect.bin" {
+            let frames = hm::effect_frames(&file, &hm_colors(entries)).filter(|f| !f.is_empty()).ok_or(tr("unreadable effects", "effets illisibles"))?;
+            return Ok(Decoded::Image { info: t!("{} effect images", "{} images d'effets", frames.len()), rgba: sheet_wide(&frames, 256) });
+        }
+        if lower == "item/item.bin" {
+            let icons = hm::item_icons(&file).filter(|f| !f.is_empty()).ok_or(tr("unreadable icons", "icones illisibles"))?;
+            return Ok(Decoded::Image { info: t!("{} item icons", "{} icones d'objets", icons.len()), rgba: sheet_wide(&icons, 256) });
+        }
+        if lower == "map/dropdata.bin" {
+            let lines = hm::dropdata_lines(&file).ok_or(tr("unreadable table", "table illisible"))?;
+            return Ok(Decoded::Text { lines, info: tr("where debris appears on the farm (zones and tables)", "ou les debris apparaissent sur la ferme (zones et tables)").into() });
+        }
         if lower.ends_with(".sadl") || lower.ends_with(".sarc") {
             return Ok(Decoded::Text { lines: hm::sound_text(&file), info: tr("sound list used to build sound_data.sdat (text)", "liste des sons qui a servi a fabriquer sound_data.sdat (texte)").into() });
         }
@@ -909,13 +959,15 @@ fn etrian_classify(entries: &mut Vec<Entry>) {
         // Le nom garde ses dossiers (sans le « Data/ » commun) : la liste les range par dossier
         let member_name = f.path.strip_prefix("Data/").unwrap_or(&f.path).to_string();
         let parts = etrian_fbin(raw);
-        let kind = if parts.is_empty() { kind } else { Kind::HouseText };
+        // Les paquets 2D (sprites, textures, palettes) se dessinent en planche, et chacune de leurs parties aussi
+        let drawn = etrian::bin_kind(&member_name).is_some();
+        let kind = if drawn { Kind::HouseImage } else if parts.is_empty() { kind } else { Kind::HouseText };
         added.push(Entry { path: format!("{parent_path}#{n}"), member_name: Some(member_name.clone()), rom: parent_rom.clone(), span: parent_span, member: Some((start, end)), kind, size: f.size as usize, dir: parent_path.clone(), stem: super::stem_of(name), rom_index: None });
         // Les paquets `.nsdat` (FBIN) : modèle, animations, textures du même nom, à la suite
         for (k, (a, b, ext)) in parts.into_iter().enumerate() {
             let stem = super::stem_of(name);
             let sub = format!("{}/{stem}.{ext}", member_name);
-            added.push(Entry { path: format!("{parent_path}#{n}.{k}"), member_name: Some(sub), rom: parent_rom.clone(), span: parent_span, member: Some((start + a, start + b)), kind: nds_nitro::sniff(&raw[a..b]), size: b - a, dir: parent_path.clone(), stem, rom_index: None });
+            added.push(Entry { path: format!("{parent_path}#{n}.{k}"), member_name: Some(sub), rom: parent_rom.clone(), span: parent_span, member: Some((start + a, start + b)), kind: if drawn { Kind::HouseImage } else { nds_nitro::sniff(&raw[a..b]) }, size: b - a, dir: parent_path.clone(), stem, rom_index: None });
         }
     }
     entries.retain(|e| e.member.is_none() || e.dir != parent_path);
@@ -936,7 +988,7 @@ fn etrian_fbin(d: &[u8]) -> Vec<(usize, usize, &'static str)> {
     }
     let (Some(n), Some(mut at)) = (u32_at(4), u32_at(8)) else { return Vec::new() };
     let mut out = Vec::new();
-    for i in 0..n.min(64) {
+    for i in 0..n.min(65536) {
         let Some(size) = u32_at(12 + 4 * i) else { return Vec::new() };
         let Some(magic) = d.get(at..at + 4) else { return Vec::new() };
         let ext = match magic {
@@ -960,6 +1012,25 @@ fn etrian_fbin(d: &[u8]) -> Vec<(usize, usize, &'static str)> {
 
 fn etrian_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Decoded, String> {
     let entry = &entries[sel];
+    if entry.kind == Kind::HouseImage {
+        // Un paquet 2D, ou une de ses parties (n° après le point) : il faut le paquet entier et sa palette
+        let name = entry.member_name.as_deref().unwrap_or("");
+        let (pack_name, part) = match entry.path.rsplit_once('#').and_then(|(_, n)| n.split_once('.')) {
+            Some((_, k)) => (name.rsplit_once('/').map_or(name, |(p, _)| p), k.parse::<usize>().ok()),
+            None => (name, None),
+        };
+        let by_name = |n: &str| entries.iter().find(|e| e.member_name.as_deref() == Some(n)).and_then(|e| read_entry(e).ok());
+        let pack = if part.is_some() { by_name(pack_name).ok_or(tr("its pack was not found", "son paquet est introuvable"))? } else { bytes.to_vec() };
+        let pal = etrian::palette_companion(pack_name).and_then(|p| by_name(&p));
+        let rgba = etrian::bin_image(pack_name, &pack, pal.as_deref(), part).ok_or(tr("unreadable image", "image illisible"))?;
+        let what = match etrian::bin_kind(pack_name) {
+            Some(etrian::BinKind::Palettes) => tr("palettes", "palettes"),
+            Some(etrian::BinKind::Textures) => tr("texture", "texture"),
+            _ => tr("sprite", "sprite"),
+        };
+        let info = if part.is_some() { t!("{} {}x{}", "{} {}x{}", what, rgba.width, rgba.height) } else { t!("pack of {} parts ({}), all of them", "paquet de {} parties ({}), toutes", etrian_fbin(&pack).len(), what) };
+        return Ok(Decoded::Image { rgba, info });
+    }
     if entry.member.is_some() {
         let parts = etrian_fbin(bytes);
         let mut lines = vec![t!("{} files, each one viewable in the list:", "{} fichiers, chacun regardable dans la liste :", parts.len())];
@@ -975,4 +1046,107 @@ fn etrian_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Decoded,
     let lines = lines.ok_or(tr("unreadable file table", "table des fichiers illisible"))?;
     let info = if entry.format() == "ndx" { tr("names of the files in Target.bin (folders)", "noms des fichiers de Target.bin (dossiers)") } else { tr("place of each file in Target.bin (hash table)", "place de chaque fichier dans Target.bin (table de hachage)") };
     Ok(Decoded::Text { lines, info: info.into() })
+}
+
+/// Call of Duty: Modern Warfare 3 - Defiance.
+fn is_cod_defiance(code: &str) -> bool {
+    code.starts_with("B5B")
+}
+
+/// Le fichier de Call of Duty dont le nom (dossiers compris) est `name`, déballé.
+fn cod_file(entries: &[Entry], name: &str) -> Option<Vec<u8>> {
+    entries.iter().find(|e| e.member.is_some() && e.member_name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name))).and_then(|e| read_entry(e).ok()).map(|b| cod::unpack(&b))
+}
+
+/// `FileData.bin` est découpé en ses 2 685 fichiers avec leurs vrais noms (`FileInfo.bin` + `FileNames.bin`).
+fn cod_classify(entries: &mut Vec<Entry>) {
+    let (Some(info), Some(names)) = (load_by_path(entries, "FileInfo.bin"), load_by_path(entries, "FileNames.bin")) else { return };
+    let Some(pack) = entries.iter().position(|e| e.member.is_none() && e.path.eq_ignore_ascii_case("FileData.bin")) else { return };
+    let Ok(data) = whole_file(&entries[pack]) else { return };
+    let Some(files) = cod::files(&info, &names, data.len()) else { return };
+    let (parent_path, parent_rom, parent_span) = (entries[pack].path.clone(), entries[pack].rom.clone(), entries[pack].span);
+    entries.retain(|e| e.member.is_none() || e.dir != parent_path);
+    for e in entries.iter_mut().filter(|e| e.member.is_none() && (e.path.eq_ignore_ascii_case("FileInfo.bin") || e.path.eq_ignore_ascii_case("FileNames.bin"))) {
+        e.kind = Kind::HouseText;
+    }
+    for (n, f) in files.iter().enumerate() {
+        let Some(raw) = data.get(f.start..f.end) else { continue };
+        let inner = cod::unpack(raw);
+        let shown = cod::display_name(&f.path);
+        let name = shown.rsplit('/').next().unwrap_or(&shown).to_string();
+        let ext = name.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
+        let kind = match ext.as_str() {
+            "nsbmd" if inner.starts_with(b"BDL0") => Kind::HouseModel,
+            "cvhm" => Kind::HouseModel,
+            "nsbtc" if name.to_lowercase().ends_with("-hdr.nsbtc") => Kind::HouseImage,
+            "nsbtc" => Kind::HouseData,
+            "nscr" => Kind::HouseImage,
+            "sd" | "smb" | "strl" | "crdb" | "roo" | "nslbc_dbg" | "lpc" | "cpsb" | "nslbcc" | "crtc" => Kind::HouseText,
+            "lvl" => Kind::PlainText,
+            _ => super::by_extension(nds_nitro::sniff(&inner), &name),
+        };
+        entries.push(Entry { path: format!("{parent_path}#{n}"), member_name: Some(shown.clone()), rom: parent_rom.clone(), span: parent_span, member: Some((f.start, f.end)), kind, size: inner.len(), dir: parent_path.clone(), stem: super::stem_of(&name), rom_index: None });
+    }
+}
+
+/// Les textures d'un niveau, rassemblées depuis les morceaux `roomset1-*.nsbtc` de son dossier.
+fn cod_level_btx(entries: &[Entry], folder: &str) -> Option<Vec<u8>> {
+    let part = |n: &str| cod_file(entries, &format!("{folder}/roomset1-{n}.nsbtc"));
+    cod::level_btx0(&part("hdr")?, part("tex").as_deref(), part("tex4").as_deref(), part("tex4pltt").as_deref(), part("pltt").as_deref())
+}
+
+fn cod_decode(entries: &[Entry], sel: usize, bytes: &[u8]) -> Result<Decoded, String> {
+    let entry = &entries[sel];
+    let full = entry.member_name.clone().unwrap_or_else(|| entry.path.clone());
+    let (folder, name) = full.rsplit_once('/').unwrap_or(("", &full));
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
+    let text = |lines: Option<Vec<String>>, info: String| lines.filter(|l| !l.is_empty()).map(|lines| Decoded::Text { lines, info }).ok_or_else(|| tr("unreadable file", "fichier illisible").to_string());
+    match ext.as_str() {
+        "nsbmd" => {
+            let btx = cod_level_btx(entries, folder);
+            let model = cod::bdl_model(bytes, btx.as_deref(), name).ok_or(tr("unreadable level piece", "morceau de niveau illisible"))?;
+            let own_textures = model.materials.iter().filter(|m| m.texture.is_some()).count();
+            Ok(Decoded::Model { model, own_textures })
+        }
+        "cvhm" => {
+            let model = cod::cvhm_model(bytes, name).ok_or(tr("unreadable collision", "collision illisible"))?;
+            Ok(Decoded::Model { model, own_textures: 0 })
+        }
+        "nsbtc" => {
+            let btx = cod_level_btx(entries, folder).ok_or(tr("textures of this level not complete", "textures de ce niveau incompletes"))?;
+            let cont = nds_nitro::model3d::read(&btx).map_err(|e| e.to_string())?;
+            let images: Vec<nds_nitro::Rgba> = nds_nitro::model3d::texture_sheet(&cont).into_iter().filter_map(|(_, r)| r.ok()).collect();
+            if images.is_empty() {
+                return Err(tr("no texture", "aucune texture").into());
+            }
+            Ok(Decoded::Image { info: t!("{} textures of the level (rebuilt from its roomset1 parts)", "{} textures du niveau (rassemblees depuis ses morceaux roomset1)", images.len()), rgba: sheet_wide(&images, 512) })
+        }
+        "nscr" => {
+            use nds_nitro::g2d;
+            let screen = g2d::read_screen(bytes).map_err(|e| e.to_string())?;
+            let stem = name.trim_end_matches(".nscr");
+            let tiles = cod_file(entries, &format!("{folder}/{stem}.ncgr")).ok_or(tr("its .ncgr was not found", "son .ncgr est introuvable"))?;
+            let tiles = g2d::read_tiles(&tiles).map_err(|e| e.to_string())?;
+            // Les palettes ne sont nommées nulle part : on prend celle du même nom, sinon la plus proche
+            let pals: Vec<(&str, g2d::Palette)> = entries.iter().filter(|e| e.member.is_some() && e.dir == entry.dir && e.format() == "nclr").filter_map(|e| Some((e.member_name.as_deref()?, g2d::read_palette(&read_entry(e).ok()?).ok()?))).collect();
+            let names: Vec<&str> = pals.iter().map(|(n, _)| n.rsplit('/').next().unwrap_or(n)).collect();
+            let palettes: Vec<g2d::Palette> = pals.iter().map(|(_, p)| p.clone()).collect();
+            let i = cod::palette_for(name, &names, &screen, &tiles, &palettes).ok_or(tr("no palette", "aucune palette"))?;
+            let rgba = cod::render_screen_ext(&screen, &tiles, &palettes[i]);
+            Ok(Decoded::Image { info: t!("screen {}x{}, palette {} (guessed)", "ecran {}x{}, palette {} (devinee)", rgba.width, rgba.height, names[i]), rgba })
+        }
+        "sd" => text(cod::sd_lines(bytes), tr("sound settings (hash, number in sound_all.sdat, volume)", "reglages des sons (hachage, numero dans sound_all.sdat, volume)").into()),
+        "smb" => text(cod::smb_lines(bytes), tr("music table", "table des musiques").into()),
+        "strl" => text(cod::strl_lines(bytes), tr("game texts (Italian, Spanish)", "textes du jeu (italien, espagnol)").into()),
+        "crdb" => text(cod::crdb_lines(bytes, &cod_file(entries, "strings.strl").unwrap_or_default()), tr("credits", "generique").into()),
+        "roo" => text(cod::roo_lines(bytes), tr("rooms of the level (boxes and names)", "pieces du niveau (boites et noms)").into()),
+        _ => {
+            let lines = cod::strings_lines(&cod::unpack(bytes));
+            if lines.is_empty() {
+                // Des fiches sans texte (scripts compilés, cases de bande dessinée) : on en montre les octets
+                return Ok(Decoded::Text { lines: super::text_lines(bytes), info: tr("game data without text, layout not decoded", "donnees du jeu sans texte, disposition non decodee").into() });
+            }
+            text(Some(lines), tr("readable strings only (layout not decoded)", "textes lisibles seulement (disposition non decodee)").into())
+        }
+    }
 }

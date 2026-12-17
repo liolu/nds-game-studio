@@ -1212,3 +1212,369 @@ pub fn message_lines(file: &[u8]) -> Option<Vec<String>> {
     }
     Some(out)
 }
+
+// ------------------------------------------------------------------------------------------------
+//  Sons : noms de sound_data.sadl / sound_data.sarc -> fichiers de sound_data.sdat
+// ------------------------------------------------------------------------------------------------
+
+/// Un son nommé par `sound_data.sadl` (ou `.sarc`), retrouvé dans `sound_data.sdat`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SadlSound {
+    /// Le nom du `#define` (`WAVE_BGM_SPRING`, `SPRING`, `GROUP_BGM_SPRING`...).
+    pub name: String,
+    /// Ce que c'est dans le SDAT : "sseq" (séquence), "ssar" (archive de séquences), "sbnk" (banque), "swar" (archive
+    /// d'ondes), "strm" (flux) ou "group" (groupe : son premier membre).
+    pub kind: &'static str,
+    /// Le n° du `#define` (n° dans sa catégorie du SDAT).
+    pub number: usize,
+    /// Le n° du fichier dans `nds_nitro::sdat::files(sdat)` (= membre `#n` de l'archive dans F6).
+    pub file: usize,
+    /// Le n° parmi les fichiers jouables (`sseq` et `strm`, dans l'ordre de `sdat::files`) : `c.anim` de la lecture
+    /// d'une archive SDAT entière dans F6. `None` pour une banque ou une archive d'ondes.
+    pub play: Option<usize>,
+}
+
+// Catégories d'INFO du SDAT : séquences, archives de séquences, banques, ondes, lecteurs, groupes, lecteurs 2, flux
+const SDAT_KINDS: [&str; 8] = ["sseq", "ssar", "sbnk", "swar", "", "group", "", "strm"];
+
+/// Les noms du SDAT : (nom, catégorie, n°) par les blocs SYMB et INFO.
+fn sdat_symbols(sdat: &[u8]) -> Vec<(String, usize, usize)> {
+    let mut out = Vec::new();
+    let (Some(symb), Some(info)) = (u32_at(sdat, 0x10), u32_at(sdat, 0x18)) else { return out };
+    if symb == 0 || info == 0 || sdat.get(0..4) != Some(b"SDAT") {
+        return out;
+    }
+    for cat in [0usize, 1, 2, 3, 5, 7] {
+        let Some(names_at) = u32_at(sdat, symb + 8 + cat * 4) else { continue };
+        if names_at == 0 {
+            continue;
+        }
+        let step = if cat == 1 { 8 } else { 4 };
+        let Some(count) = u32_at(sdat, symb + names_at) else { continue };
+        for i in 0..count.min(65536) {
+            let Some(at) = u32_at(sdat, symb + names_at + 4 + i * step) else { break };
+            if at == 0 {
+                continue;
+            }
+            let Some(rest) = sdat.get(symb + at..) else { continue };
+            let name = String::from_utf8_lossy(&rest[..rest.iter().position(|b| *b == 0).unwrap_or(rest.len())]).into_owned();
+            out.push((name, cat, i));
+        }
+    }
+    out
+}
+
+/// L'entrée n° `i` de la catégorie `cat` d'INFO (position dans le SDAT).
+fn sdat_info(sdat: &[u8], cat: usize, i: usize) -> Option<usize> {
+    let info = u32_at(sdat, 0x18)?;
+    let table = info + u32_at(sdat, info + 8 + cat * 4)?;
+    if i >= u32_at(sdat, table)? {
+        return None;
+    }
+    let e = u32_at(sdat, table + 4 + 4 * i)?;
+    (e != 0).then_some(info + e)
+}
+
+/// Le n° de fichier de la FAT de l'élément `i` de la catégorie `cat` ; un groupe donne celui de son premier membre
+/// (entrée de groupe : u32 nombre, puis 8 octets par membre : u8 type 0 séquence, 1 banque, 2 ondes, 3 archive de
+/// séquences ; u32 n°).
+fn sdat_fat_id(sdat: &[u8], cat: usize, i: usize) -> Option<usize> {
+    let e = sdat_info(sdat, cat, i)?;
+    if cat == 5 {
+        if u32_at(sdat, e)? == 0 {
+            return None;
+        }
+        let member_cat = match *sdat.get(e + 4)? {
+            0 => 0,
+            1 => 2,
+            2 => 3,
+            3 => 1,
+            _ => return None,
+        };
+        return sdat_fat_id(sdat, member_cat, u32_at(sdat, e + 8)?);
+    }
+    u16_at(sdat, e)
+}
+
+fn sadl_lookup(names: &[(String, usize)], sdat: &[u8]) -> Vec<SadlSound> {
+    let symbols = sdat_symbols(sdat);
+    let files = nds_nitro::sdat::files(sdat).unwrap_or_default();
+    let fat = u32_at(sdat, 0x20).unwrap_or(0);
+    let mut out = Vec::new();
+    for (name, value) in names {
+        // Le nom d'abord ; un groupe sans nom dans le SDAT n'est pas cherché par son n° (les catégories se recoupent)
+        let Some(&(_, cat, number)) = symbols.iter().find(|(n, _, _)| n == name) else { continue };
+        let _ = value;
+        let Some(id) = sdat_fat_id(sdat, cat, number) else { continue };
+        let Some(start) = u32_at(sdat, fat + 12 + id * 16) else { continue };
+        let Some(file) = files.iter().position(|f| f.start == start) else { continue };
+        let ext = files[file].ext;
+        let play = (ext == "sseq" || ext == "strm").then(|| files[..file].iter().filter(|f| f.ext == "sseq" || f.ext == "strm").count());
+        out.push(SadlSound { name: name.clone(), kind: SDAT_KINDS[cat], number, file, play });
+    }
+    out
+}
+
+/// `sound/sound_data.sadl` : en-tête C écrit par NITRO-Composer, une ligne `#define NOM n°` par élément de
+/// `sound_data.sdat` (dans l'ordre : `WAVE_*` archives d'ondes 0-48, `BANK_*` banques 0-48, séquences sans préfixe
+/// 1-48 = musiques et 100-231 = bruitages, `GC_MINKA2` = le flux, `GROUP_*` groupes 0-47). Chaque nom est cherché dans
+/// les noms du SDAT (bloc SYMB, mêmes noms) : rend pour chacun où le trouver (voir `SadlSound`). Les 326 sont
+/// retrouvés ; des bruitages partagent un fichier (`DECIDE` et `DECIDE_2`...), un groupe rend son premier membre. Les
+/// `#define` absents du SDAT sont sautés.
+pub fn sadl_entries(sadl: &[u8], sdat: &[u8]) -> Vec<SadlSound> {
+    let names: Vec<(String, usize)> = String::from_utf8_lossy(sadl)
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            (w.next()? == "#define").then_some(())?;
+            let name = w.next()?.to_string();
+            let value = w.next()?.parse().ok()?;
+            Some((name, value))
+        })
+        .collect();
+    sadl_lookup(&names, sdat)
+}
+
+/// Comme `sadl_entries` : (nom, n° du fichier dans `nds_nitro::sdat::files(sdat)`), pour jouer le membre `#n`.
+pub fn sadl_sounds(sadl: &[u8], sdat: &[u8]) -> Vec<(String, usize)> {
+    sadl_entries(sadl, sdat).into_iter().map(|s| (s.name, s.file)).collect()
+}
+
+/// `sound/sound_data.sarc` : script NITRO-Composer (`NOM : TYPE, "fichier"` sous `@WAVEARC`, `@BANK`, `@SEQ`,
+/// `@SEQARC` ; `NOM = n:` sous `@GROUP`). Les noms trouvés dans le SDAT, comme `sadl_entries`. Dans Harvest Moon DS
+/// ce fichier est l'exemple livré avec le SDK (Mario Kart 64 : `WAVE_MK64`, `SEQ_MARIOKART64_TITLE`...) : aucun de
+/// ses noms n'est dans `sound_data.sdat`, la liste est vide (ces sons ne sont pas dans la ROM).
+pub fn sarc_entries(sarc: &[u8], sdat: &[u8]) -> Vec<SadlSound> {
+    let names: Vec<(String, usize)> = String::from_utf8_lossy(sarc)
+        .lines()
+        .filter_map(|l| {
+            let l = l.split(';').next()?.trim();
+            if l.is_empty() || l.starts_with('@') {
+                return None;
+            }
+            let cut = l.find([':', '='])?;
+            let name = l[..cut].trim();
+            (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.chars().all(|c| c.is_ascii_digit())).then(|| (name.to_string(), 0))
+        })
+        .collect();
+    sadl_lookup(&names, sdat)
+}
+
+/// Comme `sarc_entries` : (nom, n° du fichier dans `nds_nitro::sdat::files(sdat)`).
+pub fn sarc_sounds(sarc: &[u8], sdat: &[u8]) -> Vec<(String, usize)> {
+    sarc_entries(sarc, sdat).into_iter().map(|s| (s.name, s.file)).collect()
+}
+
+// ------------------------------------------------------------------------------------------------
+//  effect/effect.bin
+// ------------------------------------------------------------------------------------------------
+
+/// `effect/effect.bin` : u32 début des tuiles (8), u32 début de la palette (0x6388) ; de 8 à la palette, des OBJ 16×16
+/// de 256 octets (4 tuiles 8 bpp de 64 octets, rangement 1D), puis 5 lignes de 16 couleurs (chargées dans la palette
+/// étendue OBJ n° 7, voir `obj_palettes`). 100 emplacements : bulles au-dessus des personnages (cœurs, « ! », « ? »,
+/// gouttes, notes, « ... », « Zzz », lettres GOOD/BAD...), éclaboussures, étincelles, panier ; les emplacements 52-57
+/// sont des OBJ bitmap 16 bits (bit 15 = opaque) : les ombres 16×8, 16×8 et 32×16 ; dans les 90-93, les blocs de 64
+/// octets qui ont des octets ≥ 0x50 (au-delà des 80 couleurs) sont 2 tuiles 4 bpp = une image 16×8 (rides dans l'eau,
+/// goutte ; couleurs : ligne 0 de la palette du fichier). Les
+/// cellules et animations du jeu sont dans son code (pas lues) : les images sont rendues seules, dans l'ordre du
+/// fichier, avec la palette OBJ n° 7 de `colors` (`obj_palettes` du jeu ; ses lignes 5-8 viennent de `item/break.bin`).
+pub fn effect_frames(effect: &[u8], colors: &ObjColors) -> Option<Vec<Rgba>> {
+    let start = u32_at(effect, 0)?;
+    let pal = u32_at(effect, 4)?;
+    if start < 8 || pal <= start || pal > effect.len() || (pal - start) % 64 != 0 {
+        return None;
+    }
+    let own: Vec<Row> = palette_rows(effect.get(pal..(pal + 0xA0).min(effect.len()))?);
+    let color = |v: u8| -> [u8; 4] {
+        if let Some(c) = colors.ext.get(7 * 256 + v as usize) {
+            if *c != [255, 0, 255, 255] {
+                return *c;
+            }
+        }
+        own.get(v as usize / 16).map(|r| r[v as usize % 16]).unwrap_or([v, v, v, 255])
+    };
+    let tiles = &effect[start..pal];
+    let slots: Vec<&[u8]> = tiles.chunks(256).collect();
+    // OBJ bitmap : chaque u16 non nul a le bit 15
+    let is_bitmap = |d: &[u8]| d.chunks_exact(2).any(|c| c != [0, 0]) && d.chunks_exact(2).all(|c| c == [0, 0] || c[1] & 0x80 != 0);
+    let blank = |w: usize, h: usize| Rgba { width: w as u32, height: h as u32, data: vec![0; w * h * 4] };
+    let mut out = Vec::new();
+    let mut s = 0;
+    while s < slots.len() {
+        if is_bitmap(slots[s]) {
+            // Une suite d'OBJ bitmap : 16×8, 16×8 puis 32×16 (4 emplacements) tant qu'il y a la place
+            let mut run = s;
+            while run < slots.len() && (is_bitmap(slots[run]) || slots[run].iter().all(|&v| v == 0)) {
+                run += 1;
+            }
+            let bytes = &tiles[s * 256..(run * 256).min(tiles.len())];
+            let mut p = 0;
+            let mut k = 0;
+            while p < bytes.len() {
+                let (w, h) = if k < 2 || bytes.len() - p < 1024 { (16, 8) } else { (32, 16) };
+                let mut img = blank(w, h);
+                for i in 0..w * h {
+                    let Some(c) = bytes.get(p + 2 * i..p + 2 * i + 2) else { break };
+                    let v = u16::from_le_bytes([c[0], c[1]]);
+                    if v & 0x8000 != 0 {
+                        let mut px = bgr555(v);
+                        px[3] = 160;
+                        img.data[i * 4..i * 4 + 4].copy_from_slice(&px);
+                    }
+                }
+                out.push(img);
+                p += w * h * 2;
+                k += 1;
+            }
+            s = run;
+            continue;
+        }
+        // Tuiles 4 bpp (rides dans l'eau, goutte) : 2 tuiles de 32 octets = une image 16×8, ligne 0 du fichier
+        let unit4 = |q: usize| slots[s].get(q * 64..q * 64 + 64).map_or(false, |t| t.iter().any(|&v| v >= 0x50));
+        for q in (0..4).filter(|&q| unit4(q)) {
+            let t = &slots[s][q * 64..q * 64 + 64];
+            let mut img = blank(16, 8);
+            for i in 0..128 {
+                let (tile, j) = (i / 64, i % 64);
+                let v = (t[tile * 32 + j / 2] >> ((j % 2) * 4)) & 15;
+                if v == 0 {
+                    continue;
+                }
+                let c = own.first().map_or([v * 17, v * 17, v * 17, 255], |r| r[v as usize]);
+                let d = ((j / 8) * 16 + tile * 8 + j % 8) * 4;
+                img.data[d..d + 4].copy_from_slice(&c);
+            }
+            out.push(img);
+        }
+        let rest: Vec<usize> = (0..4).filter(|&q| !unit4(q)).collect();
+        let any4 = rest.len() < 4;
+        let mut img = blank(16, 16);
+        let mut used = false;
+        for &q in &rest {
+            let Some(t) = slots[s].get(q * 64..q * 64 + 64) else { continue };
+            for (i, &v) in t.iter().enumerate() {
+                if v == 0 {
+                    continue;
+                }
+                used = true;
+                let (x, y) = ((q % 2) * 8 + i % 8, (q / 2) * 8 + i / 8);
+                let d = (y * 16 + x) * 4;
+                img.data[d..d + 4].copy_from_slice(&color(v));
+            }
+        }
+        if used || !any4 {
+            out.push(img);
+        }
+        s += 1;
+    }
+    Some(out)
+}
+
+// ------------------------------------------------------------------------------------------------
+//  map/dropdata.bin
+// ------------------------------------------------------------------------------------------------
+
+/// `map/dropdata.bin` : les objets semés sur la ferme (fonction 0x020bf9b0 d'arm9). 6 u32 au début = début des 6
+/// zones du champ ; chaque zone = 15 tables de 52 octets (une par situation, n° choisi par le jeu dans la table
+/// 0x0215be34 d'arm9) ; une table = 26 paires d'octets (minimum, maximum) : le jeu tire un nombre entre les deux pour
+/// chaque sorte d'objet. Les paires 0-22 posent les objets n° 3-22, 2, 1, 0 (table 0x0215c088 d'arm9 ; 0-2 et 3-22
+/// par deux fonctions différentes), les paires 23-25 ont leurs propres fonctions. Rend un texte lisible : une ligne
+/// par table non vide, « sorte : min-max ».
+pub fn dropdata_lines(file: &[u8]) -> Option<Vec<String>> {
+    const KINDS: [u8; 26] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 2, 1, 0, 255, 23, 3];
+    let first = u32_at(file, 0)?;
+    if first < 4 || first % 4 != 0 || first > file.len() {
+        return None;
+    }
+    let zones: Vec<usize> = (0..first / 4).filter_map(|i| u32_at(file, 4 * i)).collect();
+    let mut out = vec![format!("{} zones, 15 tables de 26 paires (min-max) chacune ; « objet n° » = sorte d'objet posée", zones.len())];
+    for (z, &s) in zones.iter().enumerate() {
+        let end = zones.get(z + 1).copied().unwrap_or(file.len()).min(file.len());
+        if s > end {
+            return None;
+        }
+        out.push(format!("Zone {z} :"));
+        for t in 0..(end - s) / 52 {
+            let rec = &file[s + 52 * t..s + 52 * t + 52];
+            let parts: Vec<String> = (0..26)
+                .filter(|&k| rec[2 * k] != 0 || rec[2 * k + 1] != 0)
+                .map(|k| {
+                    let what = match k {
+                        23 => "special 23".to_string(),
+                        24 => "special 24".to_string(),
+                        25 => "special 25".to_string(),
+                        _ => format!("objet {}", KINDS[k]),
+                    };
+                    format!("{what}: {}-{}", rec[2 * k], rec[2 * k + 1])
+                })
+                .collect();
+            if parts.is_empty() {
+                out.push(format!("  table {t:2}: (vide)"));
+            } else {
+                out.push(format!("  table {t:2}: {}", parts.join(", ")));
+            }
+        }
+    }
+    Some(out)
+}
+
+// ------------------------------------------------------------------------------------------------
+//  item/item.bin
+// ------------------------------------------------------------------------------------------------
+
+/// `item/item.bin` : les icônes des objets (outils, minerais, plats, graines, légumes, poissons...), mises bout à bout
+/// sans table : chaque icône = tuiles 4 bpp (rangement 1D) puis sa ligne de 16 couleurs (32 octets, couleur 0 =
+/// transparente : 0x03E0 vert ou 0x7C1F magenta le plus souvent). Presque toutes font 16×16 (128 + 32 octets) ; une
+/// suite au milieu fait 32×32 (512 + 32 octets : légumes et fleurs en grand). On marche : après chaque icône, 32×32 si
+/// une ligne de couleurs commence à +512 et pas à +128, sinon 16×16. Vers la fin, un bloc de 96 lignes de couleurs
+/// collées (0x11BC0-0x127C0, couleurs de rechange ? pas montrées) est sauté ; une dernière icône le suit. 407 icônes.
+pub fn item_icons(file: &[u8]) -> Option<Vec<Rgba>> {
+    let transparent = |q: usize| matches!(u16_at(file, q), Some(0x03E0) | Some(0x7C1F));
+    let row_ok = |q: usize| q + 32 <= file.len() && (0..16).all(|i| u16_at(file, q + 2 * i).map_or(false, |v| v < 0x8000));
+    // Le bloc de lignes de couleurs de la fin : 8 lignes de suite qui commencent par la couleur transparente (la
+    // première est encore celle de la dernière icône d'avant)
+    let block = (0..file.len() / 32).map(|i| i * 32).find(|&q| (0..8).all(|k| transparent(q + 32 * k) && row_ok(q + 32 * k)));
+    let (end, resume) = match block {
+        Some(b) => {
+            let mut r = b + 32;
+            while transparent(r) && row_ok(r) {
+                r += 32;
+            }
+            (b + 32, r)
+        }
+        None => (file.len(), file.len()),
+    };
+    let mut out = Vec::new();
+    let mut p = 0;
+    loop {
+        let limit = if p >= resume { file.len() } else { end };
+        if p + 160 > limit {
+            if p < resume && resume + 160 <= file.len() {
+                p = resume;
+                continue;
+            }
+            break;
+        }
+        let end = limit;
+        let size = if !(transparent(p + 128) && row_ok(p + 128)) && transparent(p + 512) && row_ok(p + 512) && p + 544 <= end { 32 } else { 16 };
+        let bytes = size * size / 2;
+        let row = palette_rows(file.get(p + bytes..p + bytes + 32)?).first().copied()?;
+        let mut img = Rgba { width: size as u32, height: size as u32, data: vec![0; size * size * 4] };
+        let per_row = size / 8;
+        for t in 0..bytes / 32 {
+            let tile = &file[p + 32 * t..p + 32 * t + 32];
+            for i in 0..64 {
+                let v = (tile[i / 2] >> ((i % 2) * 4)) & 15;
+                if v == 0 {
+                    continue;
+                }
+                let (x, y) = ((t % per_row) * 8 + i % 8, (t / per_row) * 8 + i / 8);
+                let d = (y * size + x) * 4;
+                img.data[d..d + 4].copy_from_slice(&row[v as usize]);
+            }
+        }
+        out.push(img);
+        p += bytes + 32;
+    }
+    (!out.is_empty()).then_some(out)
+}

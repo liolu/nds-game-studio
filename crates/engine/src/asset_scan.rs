@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use nds_video::Video;
-use nds_nitro::{adx, ahx, amaze, decompress_any, g2d, gx_mesh, hom, looks_compressed, model3d, narc, nitrofs, packs, romarc, romsound, sadl, sdat, sniff, sseq, unpack, Kind, Rgba};
+use nds_nitro::{adx, ahx, amaze, decompress_any, g2d, generic, gx_mesh, hom, looks_compressed, model3d, narc, nitrofs, packs, romarc, romsound, sadl, sdat, sniff, sseq, unpack, Kind, Rgba};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{t, tr};
@@ -30,7 +30,7 @@ mod house;
 pub mod game_params;
 
 /// À changer quand le calcul change : l'index gardé est alors refait.
-const INDEX_VERSION: u32 = 17;
+const INDEX_VERSION: u32 = 18;
 const BIG_FILE: usize = 4 << 20;
 
 /// Une rom du dossier `rom` du launcher.
@@ -301,6 +301,7 @@ pub fn scan(rom_path: &Path) -> Vec<Entry> {
     entries.extend(rom_bin);
     let code = rom.get(0x0C..0x10).map(String::from_utf8_lossy).unwrap_or_default();
     house::classify(&code, &rom, &mut entries);
+    generic_pass(rom_path, &rom, &mut entries);
     let params = game_params::for_game(&code);
     if !params.is_empty() {
         for e in &mut entries {
@@ -308,6 +309,110 @@ pub fn scan(rom_path: &Path) -> Vec<Entry> {
         }
     }
     entries
+}
+
+/// Les fichiers dont il faut enlever une enveloppe trouvée par les règles générales (compression derrière un en-tête,
+/// zlib, gzip, fichier Nitro collé après un en-tête) avant de les lire : (rom, position, morceau).
+static UNWRAP: OnceLock<Mutex<std::collections::HashSet<(PathBuf, (usize, usize), Option<(usize, usize)>)>>> = OnceLock::new();
+
+fn needs_unwrap(entry: &Entry) -> bool {
+    UNWRAP.get().is_some_and(|set| set.lock().unwrap().contains(&(entry.rom.clone(), entry.span, entry.member)))
+}
+
+/// Enlève les enveloppes des règles générales (3 au plus).
+fn unwrap_all(mut bytes: Vec<u8>) -> Vec<u8> {
+    for _ in 0..3 {
+        match generic::unwrap(&bytes) {
+            Some((_, out)) => bytes = out,
+            None => break,
+        }
+    }
+    bytes
+}
+
+/// La sorte d'après les règles générales (`nds_nitro::generic`), et s'il faut enlever une enveloppe pour le lire.
+fn generic_kind(g: &generic::Guess) -> Option<Kind> {
+    Some(match &g.what {
+        generic::What::Known(k) => *k,
+        generic::What::Text(_) => Kind::PlainText,
+        generic::What::Raw(generic::RawGfx::Tiles) => Kind::RawTiles,
+        generic::What::Raw(generic::RawGfx::Palette) => Kind::RawPalette,
+        generic::What::Raw(generic::RawGfx::Screen) => Kind::RawScreen,
+        generic::What::Raw(generic::RawGfx::Cells) => Kind::RawCells,
+        generic::What::Image => Kind::HouseImage,
+        generic::What::Unpacked => Kind::Compressed,
+        _ => return None,
+    })
+}
+
+/// Les fichiers restés sans sorte passent par les règles générales, valables dans tous les jeux : enveloppes,
+/// tables de morceaux, textes, graphismes annoncés par le nom, palettes d'une même extension, images TGA, bannières.
+fn generic_pass(rom_path: &Path, rom: &[u8], entries: &mut Vec<Entry>) {
+    const MAX_GUESSES: usize = 40_000;
+    const MAX_SIZE: usize = 4 << 20;
+    let mut containers: HashMap<(usize, usize), Vec<u8>> = HashMap::new();
+    let mut unwrap = Vec::new();
+    let mut added = Vec::new();
+    let mut small: HashMap<String, Vec<(usize, Vec<u8>)>> = HashMap::new();
+    let mut guesses = 0;
+    for (i, e) in entries.iter_mut().enumerate() {
+        if e.kind != Kind::Other || e.rom_index.is_some() || e.size == 0 || e.size > MAX_SIZE || guesses >= MAX_GUESSES || e.rom.as_path() != rom_path {
+            continue;
+        }
+        let Some(raw) = rom.get(e.span.0..e.span.1) else { continue };
+        let bytes = match e.member {
+            None => unpack(raw.to_vec()),
+            Some((a, b)) => {
+                let whole = containers.entry(e.span).or_insert_with(|| unpack(raw.to_vec()));
+                let Some(part) = whole.get(a..b) else { continue };
+                unpack(part.to_vec())
+            }
+        };
+        guesses += 1;
+        let name = e.member_name.clone().unwrap_or_else(|| e.path.clone());
+        let g = generic::guess(&bytes, &name);
+        if let generic::What::Table(_, members) = &g.what {
+            // Une archive à table de positions (seulement un fichier entier, sans enveloppe) : ses morceaux à la suite
+            if g.layers.is_empty() && e.member.is_none() && bytes.len() == raw.len() {
+                e.kind = Kind::TableArchive;
+                for (n, &(a, b)) in members.iter().enumerate() {
+                    let part = &bytes[a..b];
+                    let pg = generic::guess(part, "");
+                    let kind = if pg.layers.is_empty() || matches!(pg.what, generic::What::Known(_)) { generic_kind(&pg).unwrap_or(Kind::Other) } else { Kind::Other };
+                    let ext = if let Kind::PlainText = kind { "txt" } else { "bin" };
+                    let member = Some((a, b));
+                    if !pg.layers.is_empty() && kind != Kind::Other {
+                        unwrap.push((e.rom.clone(), e.span, member));
+                    }
+                    added.push(Entry { path: format!("{}#{n}", e.path), member_name: Some(format!("{n:04}.{ext}")), rom: e.rom.clone(), span: e.span, member, kind, size: b - a, dir: e.path.clone(), stem: String::new(), rom_index: None });
+                }
+            }
+            continue;
+        }
+        if let Some(kind) = generic_kind(&g) {
+            // Un graphisme brut ou un texte derrière une enveloppe se lit une fois l'enveloppe enlevée
+            if !g.layers.is_empty() {
+                unwrap.push((e.rom.clone(), e.span, e.member));
+            }
+            e.kind = kind;
+        } else if g.layers.is_empty() && bytes.len() <= 8192 {
+            let ext = e.format();
+            small.entry(ext).or_default().push((i, bytes));
+        }
+    }
+    // Les palettes sans en-tête se reconnaissent ensemble : toute une extension du jeu qui en a l'air
+    for (ext, files) in small {
+        if !ext.is_empty() && generic::vote_palette(files.iter().map(|(_, b)| b.as_slice())) {
+            for (i, _) in files {
+                entries[i].kind = Kind::RawPalette;
+            }
+        }
+    }
+    entries.extend(added);
+    if !unwrap.is_empty() {
+        let mut set = UNWRAP.get_or_init(Default::default).lock().unwrap();
+        set.extend(unwrap);
+    }
 }
 
 fn has_house_extension(path: &str) -> bool {
@@ -560,6 +665,41 @@ fn owner_sound_archive(entry: &Entry) -> Option<(Vec<u8>, usize)> {
     let (start, _) = entry.member?;
     let bytes = unpack(read_span(&entry.rom, entry.span).ok()?);
     bytes.starts_with(b"SDAT").then_some((bytes, start))
+}
+
+/// Les fichiers jouables d'une archive de son `SDAT` (musiques et flux), dans l'ordre de l'archive.
+pub(crate) fn sdat_playable(inner: &[u8]) -> Vec<sdat::File> {
+    sdat::files(inner).unwrap_or_default().into_iter().filter(|f| (f.ext == "sseq" && f.end - f.start > 64) || f.ext == "strm").collect()
+}
+
+/// Le son d'un fichier jouable d'une archive `SDAT` : une musique jouée avec sa banque, ou un flux.
+pub(crate) fn sdat_sound(inner: &[u8], f: &sdat::File) -> Option<sadl::Sound> {
+    let data = inner.get(f.start..f.end)?;
+    if f.ext == "strm" {
+        return sdat::read_strm(data).ok();
+    }
+    let (bank, volume) = sdat::sequence_settings(inner, f.start)?;
+    let (bank_file, waves) = sdat::bank_files(inner, bank)?;
+    let instruments = sseq::read_bank(bank_file).ok()?;
+    Some(sseq::render(sseq::sequence_data(data).ok()?, 0, &instruments, &waves, volume))
+}
+
+/// Une archive de son `SDAT` se joue : sa musique ou son flux n° `c.anim` (les autres fichiers sont dans la liste).
+fn sound_archive_play(bytes: &[u8], c: &mut Choices) -> Option<Decoded> {
+    let inner = unpacked(bytes);
+    let playable = sdat_playable(&inner);
+    if playable.is_empty() {
+        return None;
+    }
+    c.anims = playable.len();
+    c.anim = c.anim.min(c.anims - 1);
+    let f = &playable[c.anim];
+    let name = f.name.clone().map_or_else(|| format!("{:04}.{}", c.anim, f.ext), |n| format!("{n}.{}", f.ext));
+    let extra = t!("{} ({} of {}), ", "{} ({} sur {}), ", name, c.anim + 1, c.anims);
+    Some(match sdat_sound(&inner, f) {
+        Some(sound) => audio(sound, extra),
+        None => Decoded::Text { lines: text_lines(inner.get(f.start..f.end).unwrap_or_default()), info: t!("{}not played: its sound bank was not found", "{}pas jouee : sa banque de sons est introuvable", extra) },
+    })
 }
 
 /// Une musique sans les banques de son de son archive : ses commandes en octets.
@@ -1071,10 +1211,11 @@ pub fn read_entry(entry: &Entry) -> Result<Vec<u8>, String> {
         return Ok(unpack(romarc::unpack(&raw)));
     }
     let bytes = unpack(raw);
-    Ok(match entry.member {
+    let bytes = match entry.member {
         Some((start, end)) => unpack(bytes.get(start..end).ok_or(tr("archive changed since it was read", "archive changee depuis la lecture"))?.to_vec()),
         None => bytes,
-    })
+    };
+    Ok(if needs_unwrap(entry) { unwrap_all(bytes) } else { bytes })
 }
 
 // --------------------------------------------------------------------------------------------
@@ -1478,7 +1619,7 @@ fn sheet_wide(images: &[Rgba], width: u32) -> Rgba {
     out
 }
 
-fn audio(sound: sadl::Sound, extra: String) -> Decoded {
+pub(crate) fn audio(sound: sadl::Sound, extra: String) -> Decoded {
     let info = t!("{extra}{:.1} s, {} Hz, {} channels", "{extra}{:.1} s, {} Hz, {} voies", sound.seconds(), sound.rate, sound.channels);
     Decoded::Audio { wav: sound.wav(), waveform: sound.waveform(), info }
 }
@@ -1517,7 +1658,7 @@ fn grey_palette(tiles: &g2d::Tiles) -> g2d::Palette {
 }
 
 /// Le fichier une fois décompressé, s'il l'est.
-fn unpacked(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn unpacked(bytes: &[u8]) -> Vec<u8> {
     decompress_any(bytes).unwrap_or_else(|| bytes.to_vec())
 }
 
@@ -1702,6 +1843,11 @@ fn decode_inner(entries: &[Entry], sel: usize, c: &mut Choices) -> Result<Decode
             Ok(audio(romsound::decode(&bytes, &sounds[n]), format!("{codec}, ")))
         }
         Kind::TableArchive | Kind::SoundArchive => {
+            if kind == Kind::SoundArchive {
+                if let Some(played) = sound_archive_play(&bytes, c) {
+                    return Ok(played);
+                }
+            }
             let me = &entries[sel];
             let mut lines: Vec<String> = entries.iter().filter(|e| e.dir == me.path).map(|e| format!("{:<40}  {:<14}  {}", e.member_name.as_deref().unwrap_or(&e.path), kind_text(e.kind), size_text(e.size))).collect();
             // Un SDAT rangé compressé dans un autre fichier (`dwc/utility.bin`) : ses fichiers ne sont pas dans la liste
@@ -1743,18 +1889,25 @@ fn decode_inner(entries: &[Entry], sel: usize, c: &mut Choices) -> Result<Decode
         Kind::Instruments => instruments_preview(entries, sel, &bytes, c),
         Kind::PlainText => {
             // UTF-16 avec sa marque, UTF-8, sinon Shift-JIS (les jeux japonais)
+            // Sans marque, l'écriture devinée par les règles générales : UTF-16, Shift-JIS, ou Latin-1 (Windows-1252)
             let text = match bytes.get(0..2) {
                 Some([0xFF, 0xFE]) => encoding_rs::UTF_16LE.decode(&bytes).0.into_owned(),
                 _ => match std::str::from_utf8(&bytes) {
                     Ok(text) => text.to_string(),
-                    Err(_) => encoding_rs::SHIFT_JIS.decode(&bytes).0.into_owned(),
+                    Err(_) => match generic::text_encoding(&bytes) {
+                        Some(generic::Encoding::Utf16) => encoding_rs::UTF_16LE.decode(&bytes).0.into_owned(),
+                        Some(generic::Encoding::Ascii) => encoding_rs::WINDOWS_1252.decode(&bytes).0.into_owned(),
+                        _ => encoding_rs::SHIFT_JIS.decode(&bytes).0.into_owned(),
+                    },
                 },
             };
             let lines: Vec<String> = text.lines().map(str::to_string).collect();
             let info = t!("{} lines", "{} lignes", lines.len());
             Ok(Decoded::Text { lines, info })
         }
-        Kind::Compressed => match decompress_any(&bytes) {
+        // Enveloppe déjà enlevée par `read_entry` (règles générales) : ce sont les octets de dedans
+        Kind::Compressed if needs_unwrap(&entries[sel]) => Ok(Decoded::Text { lines: text_lines(&bytes), info: t!("compressed, {} once unpacked (contents not decoded)", "compresse, {} une fois decompresse (contenu non decode)", size_text(bytes.len())) }),
+        Kind::Compressed => match decompress_any(&bytes).or_else(|| generic::unwrap(&bytes).map(|(_, out)| out)) {
             Some(inner) => {
                 let info = t!("LZ77, {} once decompressed", "LZ77, {} une fois decompresse", size_text(inner.len()));
                 Ok(Decoded::Text { lines: text_lines(&inner), info })
