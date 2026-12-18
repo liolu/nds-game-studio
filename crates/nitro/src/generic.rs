@@ -635,3 +635,55 @@ pub fn banner(d: &[u8]) -> Option<(nds_nitro::Rgba, Vec<String>)> {
         .collect();
     Some((nds_nitro::Rgba { width: 32, height: 32, data }, titles))
 }
+
+/// Un fichier rangé dans un zip.
+#[derive(Clone, Debug)]
+pub struct ZipMember {
+    pub name: String,
+    /// Ses octets dans le zip (compressés s'il l'est).
+    pub start: usize,
+    pub end: usize,
+    /// Compressé par « deflate » (méthode 8) ; sinon rangé tel quel (méthode 0).
+    pub deflated: bool,
+    /// Taille une fois décompressé.
+    pub size: usize,
+}
+
+/// Les fichiers d'un zip, lus dans son répertoire de fin (`PK 05 06`) puis l'en-tête local de chacun (`PK 03 04`,
+/// 30 octets + nom + extra) qui dit où commencent ses octets. Seules les méthodes 0 (rangé) et 8 (deflate) sont
+/// gardées. `vfsflat.zip` de Code Lyoko : 7 706 fichiers Nitro aux noms hachés.
+pub fn zip_members(d: &[u8]) -> Vec<ZipMember> {
+    let u16_at = |at: usize| d.get(at..at + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as usize);
+    let Some(end) = d.windows(4).rposition(|w| w == b"PK\x05\x06") else { return Vec::new() };
+    let count = u16_at(end + 10).unwrap_or(0);
+    let Some(mut at) = u32_at(d, end + 16) else { return Vec::new() };
+    let mut out = Vec::new();
+    for _ in 0..count {
+        if d.get(at..at + 4) != Some(b"PK\x01\x02") {
+            break;
+        }
+        let (Some(method), Some(csize), Some(size), Some(names), Some(extra), Some(comment), Some(local)) =
+            (u16_at(at + 10), u32_at(d, at + 20), u32_at(d, at + 24), u16_at(at + 28), u16_at(at + 30), u16_at(at + 32), u32_at(d, at + 42))
+        else {
+            break;
+        };
+        let Some(name) = d.get(at + 46..at + 46 + names) else { break };
+        let name = String::from_utf8_lossy(name).into_owned();
+        at += 46 + names + extra + comment;
+        if d.get(local..local + 4) != Some(b"PK\x03\x04") || name.ends_with('/') || !matches!(method, 0 | 8) {
+            continue;
+        }
+        let (Some(lnames), Some(lextra)) = (u16_at(local + 26), u16_at(local + 28)) else { continue };
+        let start = local + 30 + lnames + lextra;
+        if start + csize > d.len() {
+            continue;
+        }
+        out.push(ZipMember { name, start, end: start + csize, deflated: method == 8, size });
+    }
+    out
+}
+
+/// Décompresse des octets « deflate » bruts (sans en-tête zlib), comme dans un zip.
+pub fn inflate(d: &[u8]) -> Option<Vec<u8>> {
+    miniz_oxide::inflate::decompress_to_vec_with_limit(d, MAX_OUT).ok()
+}

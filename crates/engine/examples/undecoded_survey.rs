@@ -7,8 +7,7 @@
 //! - `--dump` : garde aussi les octets des fichiers (au plus 300 par jeu et extension, 1 Mo chacun) pour les étudier.
 //! - `--decode` : essaie l'aperçu sur quelques fichiers « regardables » de chaque sorte, pour relever les erreurs.
 
-#[path = "../../nitro/src/generic.rs"]
-mod generic;
+use nds_nitro::generic;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;

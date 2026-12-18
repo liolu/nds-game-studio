@@ -56,7 +56,11 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   `_ncl`...), palettes sans en-tête reconnues par extension, images TGA, bannières DS. Sur les 108 jeux essayés :
   30 500 fichiers de plus se regardent (287 238 → 317 741), aucun format ne recule.
 - **Assets (F6) : une archive de son `.sdat` se joue** (tous les jeux) : un clic joue sa première musique, le choix
-  passe aux suivantes ; ses fichiers restent dans la liste.
+  passe aux suivantes, puis aux bruitages de ses archives `SSAR` (celle de l'écran Wi-Fi `dwc/utility.bin` aussi) ;
+  ses fichiers restent dans la liste.
+- **Assets (F6) : les zips s'ouvrent** (tous les jeux) : chaque fichier du zip devient un fichier de la liste, lu et
+  reconnu (Code Lyoko : les 7 706 fichiers de `vfsflat.zip`, modèles, animations, images). Leurs noms sont hachés :
+  les images 2D faites de plusieurs fichiers (tuiles, palette, cellules) ne retrouvent pas toujours leurs voisins.
 - **Assets (F6) : encore des formats maison.**
   - Harvest Moon DS : `.sadl` = la liste des 228 sons du jeu, chacun jouable avec son nom ; `effect.bin` (101 images
     d'effets), `item.bin` (407 icônes d'objets), `dropdata.bin` (où les débris apparaissent sur la ferme, en texte).

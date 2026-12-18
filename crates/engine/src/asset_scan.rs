@@ -30,7 +30,7 @@ mod house;
 pub mod game_params;
 
 /// À changer quand le calcul change : l'index gardé est alors refait.
-const INDEX_VERSION: u32 = 18;
+const INDEX_VERSION: u32 = 19;
 const BIG_FILE: usize = 4 << 20;
 
 /// Une rom du dossier `rom` du launcher.
@@ -301,6 +301,7 @@ pub fn scan(rom_path: &Path) -> Vec<Entry> {
     entries.extend(rom_bin);
     let code = rom.get(0x0C..0x10).map(String::from_utf8_lossy).unwrap_or_default();
     house::classify(&code, &rom, &mut entries);
+    zip_pass(rom_path, &rom, &mut entries);
     generic_pass(rom_path, &rom, &mut entries);
     let params = game_params::for_game(&code);
     if !params.is_empty() {
@@ -314,6 +315,46 @@ pub fn scan(rom_path: &Path) -> Vec<Entry> {
 /// Les fichiers dont il faut enlever une enveloppe trouvée par les règles générales (compression derrière un en-tête,
 /// zlib, gzip, fichier Nitro collé après un en-tête) avant de les lire : (rom, position, morceau).
 static UNWRAP: OnceLock<Mutex<std::collections::HashSet<(PathBuf, (usize, usize), Option<(usize, usize)>)>>> = OnceLock::new();
+
+/// Les fichiers d'un zip compressés par « deflate » : à décompresser avant de les lire.
+static INFLATE: OnceLock<Mutex<std::collections::HashSet<(PathBuf, (usize, usize), Option<(usize, usize)>)>>> = OnceLock::new();
+
+fn needs_inflate(entry: &Entry) -> bool {
+    entry.member.is_some() && INFLATE.get().is_some_and(|set| set.lock().unwrap().contains(&(entry.rom.clone(), entry.span, entry.member)))
+}
+
+/// Les fichiers d'un zip deviennent des fichiers de la liste, chacun lu et reconnu (Code Lyoko : `vfsflat.zip`).
+fn zip_pass(rom_path: &Path, rom: &[u8], entries: &mut Vec<Entry>) {
+    let mut added = Vec::new();
+    let mut inflate = Vec::new();
+    for e in entries.iter().filter(|e| e.kind == Kind::ZipFile && e.member.is_none() && e.rom.as_path() == rom_path) {
+        let Some(raw) = rom.get(e.span.0..e.span.1) else { continue };
+        for (n, m) in generic::zip_members(raw).into_iter().enumerate() {
+            let part = &raw[m.start..m.end];
+            let inner = if m.deflated { match generic::inflate(part) { Some(b) => b, None => continue } } else { part.to_vec() };
+            let inner = unpack(inner);
+            let mut kind = by_extension(sniff(&inner), &m.name);
+            if kind == Kind::Other {
+                let g = generic::guess(&inner, &m.name);
+                if g.layers.is_empty() {
+                    kind = generic_kind(&g).unwrap_or(Kind::Other);
+                }
+            }
+            // Les noms hachés n'ont pas d'extension : celle de la signature
+            let file = m.name.rsplit('/').next().unwrap_or(&m.name);
+            let name = if file.contains('.') { m.name.clone() } else { format!("{}.{}", m.name, nds_nitro::romarc::extension(&inner)) };
+            let member = Some((m.start, m.end));
+            if m.deflated {
+                inflate.push((e.rom.clone(), e.span, member));
+            }
+            added.push(Entry { path: format!("{}#{n}", e.path), member_name: Some(name.clone()), rom: e.rom.clone(), span: e.span, member, kind, size: inner.len(), dir: e.path.clone(), stem: stem_of(&name), rom_index: None });
+        }
+    }
+    entries.extend(added);
+    if !inflate.is_empty() {
+        INFLATE.get_or_init(Default::default).lock().unwrap().extend(inflate);
+    }
+}
 
 fn needs_unwrap(entry: &Entry) -> bool {
     UNWRAP.get().is_some_and(|set| set.lock().unwrap().contains(&(entry.rom.clone(), entry.span, entry.member)))
@@ -356,7 +397,7 @@ fn generic_pass(rom_path: &Path, rom: &[u8], entries: &mut Vec<Entry>) {
     let mut small: HashMap<String, Vec<(usize, Vec<u8>)>> = HashMap::new();
     let mut guesses = 0;
     for (i, e) in entries.iter_mut().enumerate() {
-        if e.kind != Kind::Other || e.rom_index.is_some() || e.size == 0 || e.size > MAX_SIZE || guesses >= MAX_GUESSES || e.rom.as_path() != rom_path {
+        if e.kind != Kind::Other || e.rom_index.is_some() || e.size == 0 || e.size > MAX_SIZE || guesses >= MAX_GUESSES || e.rom.as_path() != rom_path || needs_inflate(e) {
             continue;
         }
         let Some(raw) = rom.get(e.span.0..e.span.1) else { continue };
@@ -669,7 +710,7 @@ fn owner_sound_archive(entry: &Entry) -> Option<(Vec<u8>, usize)> {
 
 /// Les fichiers jouables d'une archive de son `SDAT` (musiques et flux), dans l'ordre de l'archive.
 pub(crate) fn sdat_playable(inner: &[u8]) -> Vec<sdat::File> {
-    sdat::files(inner).unwrap_or_default().into_iter().filter(|f| (f.ext == "sseq" && f.end - f.start > 64) || f.ext == "strm").collect()
+    sdat::files(inner).unwrap_or_default().into_iter().filter(|f| f.ext == "sseq" || f.ext == "strm").collect()
 }
 
 /// Le son d'un fichier jouable d'une archive `SDAT` : une musique jouée avec sa banque, ou un flux.
@@ -684,19 +725,40 @@ pub(crate) fn sdat_sound(inner: &[u8], f: &sdat::File) -> Option<sadl::Sound> {
     Some(sseq::render(sseq::sequence_data(data).ok()?, 0, &instruments, &waves, volume))
 }
 
-/// Une archive de son `SDAT` se joue : sa musique ou son flux n° `c.anim` (les autres fichiers sont dans la liste).
+/// Une archive de son `SDAT` se joue : sa musique, son flux ou son bruitage (archive `SSAR`) n° `c.anim` ; les
+/// musiques vides (`SEQ_DUMMY`) sont sautées, les fichiers restent dans la liste.
 fn sound_archive_play(bytes: &[u8], c: &mut Choices) -> Option<Decoded> {
     let inner = unpacked(bytes);
-    let playable = sdat_playable(&inner);
+    let files = sdat::files(&inner).ok()?;
+    // (fichier, n° du bruitage dans l'archive SSAR)
+    let mut playable: Vec<(&sdat::File, Option<usize>)> = files.iter().filter(|f| (f.ext == "sseq" && f.end - f.start > 64) || f.ext == "strm").map(|f| (f, None)).collect();
+    for f in files.iter().filter(|f| f.ext == "ssar") {
+        let count = inner.get(f.start..f.end).and_then(|d| sseq::read_archive(d).ok()).map_or(0, |(_, items)| items.len());
+        playable.extend((0..count).map(|i| (f, Some(i))));
+    }
     if playable.is_empty() {
         return None;
     }
     c.anims = playable.len();
     c.anim = c.anim.min(c.anims - 1);
-    let f = &playable[c.anim];
-    let name = f.name.clone().map_or_else(|| format!("{:04}.{}", c.anim, f.ext), |n| format!("{n}.{}", f.ext));
+    let (f, item) = playable[c.anim];
+    let base = f.name.clone().unwrap_or_else(|| format!("{:04}", c.anim));
+    let name = match item {
+        Some(i) => format!("{base}.{} #{i}", f.ext),
+        None => format!("{base}.{}", f.ext),
+    };
     let extra = t!("{} ({} of {}), ", "{} ({} sur {}), ", name, c.anim + 1, c.anims);
-    Some(match sdat_sound(&inner, f) {
+    let sound = match item {
+        None => sdat_sound(&inner, f),
+        Some(i) => (|| {
+            let (data, items) = sseq::read_archive(inner.get(f.start..f.end)?).ok()?;
+            let it = items.get(i)?;
+            let (bank_file, waves) = sdat::bank_files(&inner, it.bank as usize)?;
+            let instruments = sseq::read_bank(bank_file).ok()?;
+            Some(sseq::render(data, it.start, &instruments, &waves, it.volume))
+        })(),
+    };
+    Some(match sound {
         Some(sound) => audio(sound, extra),
         None => Decoded::Text { lines: text_lines(inner.get(f.start..f.end).unwrap_or_default()), info: t!("{}not played: its sound bank was not found", "{}pas jouee : sa banque de sons est introuvable", extra) },
     })
@@ -1209,6 +1271,11 @@ pub fn read_entry(entry: &Entry) -> Result<Vec<u8>, String> {
     let raw = read_span(&entry.rom, entry.span)?;
     if entry.rom_index.is_some() {
         return Ok(unpack(romarc::unpack(&raw)));
+    }
+    if needs_inflate(entry) {
+        let (start, end) = entry.member.unwrap_or_default();
+        let part = raw.get(start..end).ok_or(tr("archive changed since it was read", "archive changee depuis la lecture"))?;
+        return Ok(unpack(generic::inflate(part).ok_or(tr("unreadable zip member", "fichier du zip illisible"))?));
     }
     let bytes = unpack(raw);
     let bytes = match entry.member {
