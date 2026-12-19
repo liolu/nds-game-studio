@@ -39,6 +39,10 @@ use bevy::window::FileDragAndDrop;
 use crate::activity::{self, What};
 use crate::asset_browser::AssetBrowser;
 use crate::i18n::{self, t, tr, Lang, Language, Tr};
+use crate::jukebox::Jukebox;
+
+mod jukebox_page;
+use jukebox_page::{jukebox_progress, open_jukebox, poll_jukebox, spawn_jukebox, spawn_mini_player, sync_jukebox, type_playlist_name, JukeboxSide};
 use crate::game_meta::{self, GameMeta, MetaDb};
 use crate::library::{self, Imported, LibraryPrefs, LibraryView, RomInfo, SortCell, SortKey};
 use crate::options::ToggleOptions;
@@ -172,7 +176,58 @@ struct Launcher {
     dragging: Option<String>,
     /// Ce qu'on tape là est l'adresse de l'hôte d'une partie en réseau.
     typing_host: bool,
+    /// Ce qu'on tape là est un réglage texte d'un mod : (mod, clé).
+    typing_setting: Option<(String, String)>,
+    /// Le réglage d'un mod attend une touche : (mod, clé).
+    binding: Option<(String, String)>,
+    /// Position de la zone du bas d'un jeu, gardée quand la page se refait pour le même jeu et le même onglet.
+    page_scroll: f32,
+    page_shown: Option<(String, Tab)>,
+    /// La page « Jeux compatibles » (tous les jeux DS) est montrée, son filtre et combien de jeux elle montre.
+    compat: bool,
+    compat_filter: CompatFilter,
+    compat_shown: usize,
+    /// La page du jukebox est montrée.
+    jukebox_page: bool,
+    /// Ce que montre la page du jukebox (choisi dans sa bibliothèque à gauche).
+    jukebox_view: crate::jukebox::Source,
+    /// Le morceau dont le menu « ajouter à une playlist » est ouvert.
+    jukebox_adding: Option<crate::jukebox::TrackRef>,
+    /// La playlist dont le nom se tape : (numéro, texte).
+    jukebox_naming: Option<(u64, String)>,
+    /// Premier clic sur « Supprimer » d'une playlist.
+    jukebox_confirm_delete: Option<u64>,
+    /// Position de la bibliothèque du jukebox, gardée quand la page se refait.
+    jukebox_side_scroll: f32,
 }
+
+/// Les jeux que montre la page « Jeux compatibles ».
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum CompatFilter {
+    #[default]
+    Playable,
+    Native,
+    WithMods,
+    Mine,
+    All,
+}
+
+impl CompatFilter {
+    const ALL: [CompatFilter; 5] = [CompatFilter::Playable, CompatFilter::Native, CompatFilter::WithMods, CompatFilter::Mine, CompatFilter::All];
+
+    fn label(self) -> &'static str {
+        match self {
+            CompatFilter::Playable => tr("Playable", "Jouables"),
+            CompatFilter::Native => tr("Playable + experimental", "Jouables + experimentaux"),
+            CompatFilter::WithMods => tr("With mods", "Avec mods"),
+            CompatFilter::Mine => tr("In my library", "Dans ma bibliotheque"),
+            CompatFilter::All => tr("All DS games", "Tous les jeux DS"),
+        }
+    }
+}
+
+/// Jeux montrés d'un coup dans la page « Jeux compatibles » : la liste entière ferait des milliers de lignes.
+const COMPAT_PAGE: usize = 150;
 
 /// Bilan d'un ajout de plusieurs roms : chaque message remplace le précédent, une erreur passerait
 /// inaperçue.
@@ -293,11 +348,19 @@ struct ActivityPanel;
 #[derive(Component)]
 struct ActivityNow;
 
+/// Le journal de la préparation d'un jeu, en bas de l'onglet Jouer : refait par `prep_log`.
+#[derive(Component)]
+struct PrepLog(String);
+
 #[derive(Component)]
 struct ActivityDecomp;
 
 #[derive(Component)]
 struct ActivityHistory;
+
+/// La zone du bas de la page d'un jeu, dont on garde la position.
+#[derive(Component)]
+struct PageScroll;
 
 pub struct LauncherPlugin;
 
@@ -306,8 +369,8 @@ impl Plugin for LauncherPlugin {
         app.init_resource::<Launcher>()
             .add_systems(Startup, setup)
             .add_systems(OnEnter(StudioState::Menu), spawn_launcher.before(crate::studio::auto_start))
-            .add_systems(Update, (take_drops, poll_picker, poll_copies, poll_disk, back_key, drag_game, type_folder_name, type_mod_link, type_search, type_tag, leave_search, expire_confirm, log_clicks, rebuild, show_status).chain().run_if(in_state(StudioState::Menu)))
-            .add_systems(Update, (activity_visibility, activity_now, activity_decomp, activity_history, note_update, poll_mods).run_if(in_state(StudioState::Menu)))
+            .add_systems(Update, (take_drops, poll_picker, poll_copies, poll_disk, back_key, drag_game, type_folder_name, type_mod_link, bind_mod_key, type_search, type_tag, type_playlist_name, leave_search, expire_confirm, log_clicks, rebuild, show_status).chain().run_if(in_state(StudioState::Menu)))
+            .add_systems(Update, (activity_visibility, activity_now, activity_decomp, activity_history, note_update, poll_mods, poll_compat, sync_jukebox, poll_jukebox, jukebox_progress, poll_game_options, prep_log).run_if(in_state(StudioState::Menu)))
             .add_systems(Update, (wheel, (looks, drop_looks).chain(), view_choice_looks, lang_choice_looks, base_mods_looks, version_text, redo_on_language))
             .init_resource::<UpdateOffer>()
             .add_systems(Update, (poll_covers, poll_meta, cover_choice_looks, prepare_games, update_banner.run_if(in_state(StudioState::Menu))));
@@ -464,24 +527,24 @@ fn reload_roms(lau: &mut Launcher, images: &mut Assets<Image>) {
     lau.dirty = true;
 }
 
-/// Prépare les jeux en tâche de fond, et rafraîchit la page du jeu ouvert quand son état change.
-fn prepare_games(mut lau: ResMut<Launcher>, state: Res<State<StudioState>>, time: Res<Time>, mut next: Local<f32>, mut shown: Local<String>) {
+/// Rafraîchit la page du jeu ouvert quand son état change. Rien n'est préparé tout seul (ROADMAP-MODS.md, étape 3 bis) : un module
+/// ne se génère que si le joueur clique sur « Préparer », « Jouer » ou sur une mise à jour, jamais au démarrage du launcher.
+fn prepare_games(mut lau: ResMut<Launcher>, time: Res<Time>, mut next: Local<f32>, mut shown: Local<String>) {
     if time.elapsed_secs() < *next {
         return;
     }
     *next = time.elapsed_secs() + 1.0;
-    // Pas de compilation pendant qu'on joue
-    if *state.get() == StudioState::Menu {
-        crate::native_game::prepare_next(lau.roms.iter().map(|r| (r.info.code.as_str(), r.info.path.as_path())), lau.prepare_all);
-    }
     let Some(open) = lau.open.clone() else { return };
     let Some(rom) = lau.roms.iter().find(|r| r.info.file == open) else { return };
-    let now = match crate::native_game::preparation(&rom.info.code) {
+    let mut now = match crate::native_game::preparation(&rom.info.code) {
         crate::native_game::Preparation::Ready => "pret".to_string(),
         crate::native_game::Preparation::Running(m) => m,
         crate::native_game::Preparation::Failed(e) => e,
         crate::native_game::Preparation::NotStarted => String::new(),
     };
+    // une mise à jour qui se prépare, ou qu'un index frais vient d'annoncer
+    now.push_str(&crate::native_game::job_message(&rom.info.code).unwrap_or_default());
+    now.push_str(&format!("{:?}", crate::native_game::runtime_update(&rom.info.code)));
     if *shown != now {
         *shown = now;
         lau.dirty = true;
@@ -772,7 +835,7 @@ fn poll_disk(mut lau: ResMut<Launcher>, mut images: ResMut<Assets<Image>>, time:
 
 fn back_key(keys: Res<ButtonInput<KeyCode>>, mut lau: ResMut<Launcher>, screens: Res<DsScreens>, windows: Query<&Window>) {
     let focused = windows.get(screens.main_window()).is_ok_and(|w| w.focused);
-    if !focused || !keys.just_pressed(KeyCode::Escape) || lau.naming.is_some() || lau.mod_link.is_some() || lau.tag_input.is_some() || lau.search_focus || lau.dragging.is_some() {
+    if !focused || !keys.just_pressed(KeyCode::Escape) || lau.naming.is_some() || lau.mod_link.is_some() || lau.binding.is_some() || lau.tag_input.is_some() || lau.search_focus || lau.jukebox_naming.is_some() || lau.dragging.is_some() || crate::game_options::waiting_for_key() {
         return;
     }
     if lau.open.is_some() {
@@ -780,6 +843,14 @@ fn back_key(keys: Res<ButtonInput<KeyCode>>, mut lau: ResMut<Launcher>, screens:
         lau.dirty = true;
     } else if !lau.search.is_empty() {
         lau.search.clear();
+        lau.scroll_reset = true;
+        lau.dirty = true;
+    } else if lau.jukebox_page {
+        lau.jukebox_page = false;
+        lau.scroll_reset = true;
+        lau.dirty = true;
+    } else if lau.compat {
+        lau.compat = false;
         lau.scroll_reset = true;
         lau.dirty = true;
     } else if !lau.folder.is_empty() {
@@ -835,6 +906,7 @@ fn type_mod_link(mut typed: MessageReader<KeyboardInput>, mut lau: ResMut<Launch
             Key::Escape => {
                 lau.mod_link = None;
                 lau.typing_host = false;
+                lau.typing_setting = None;
             }
             Key::Backspace => {
                 if let Some(link) = &mut lau.mod_link {
@@ -886,7 +958,7 @@ fn type_search(mut typed: MessageReader<KeyboardInput>, mut lau: ResMut<Launcher
             continue;
         }
         if !lau.search_focus {
-            let free = lau.open.is_none() && lau.naming.is_none() && lau.mod_link.is_none() && lau.tag_input.is_none();
+            let free = lau.open.is_none() && lau.naming.is_none() && lau.mod_link.is_none() && lau.tag_input.is_none() && lau.jukebox_naming.is_none();
             if free && command && matches!(&key.logical_key, Key::Character(letter) if letter.eq_ignore_ascii_case("f")) {
                 lau.search_focus = true;
                 lau.dirty = true;
@@ -1043,6 +1115,13 @@ fn drop_looks(lau: Res<Launcher>, mut targets: Query<(&Hovered, &mut BackgroundC
 
 fn send_mod_link(lau: &mut Launcher) {
     let game = lau.open.as_ref().and_then(|file| lau.roms.iter().find(|r| r.info.file == *file)).map(|r| (r.info.code.clone(), r.info.path.clone()));
+    if let Some((id, key)) = lau.typing_setting.take() {
+        if let (Some((code, _)), Some(value)) = (game, lau.mod_link.take()) {
+            crate::mod_packs::set_setting(&code, &id, &key, serde_json::Value::from(value));
+        }
+        lau.dirty = true;
+        return;
+    }
     if std::mem::take(&mut lau.typing_host) {
         if let (Some((code, _)), Some(address)) = (game, lau.mod_link.take()) {
             crate::mod_packs::set_host_address(&code, &address);
@@ -1143,6 +1222,56 @@ fn cover(c: &mut ChildSpawnerCommands, rom: &Rom, size: f32) {
     });
 }
 
+/// Fichier de chaque rom -> sa famille (versions et zones d'un même jeu, `library::families`).
+fn family_map(lau: &Launcher) -> std::collections::HashMap<String, String> {
+    let list: Vec<(String, String, String, String)> = lau.roms.iter().map(|r| (r.info.file.clone(), r.info.code.clone(), r.info.title.clone(), publisher_of(r).to_string())).collect();
+    library::families(&list)
+}
+
+/// Une carte par jeu : les autres versions et zones se rangent derrière celle choisie (la dernière ouverte).
+fn collapse_families<'a>(lau: &Launcher, roms: &[&'a Rom]) -> Vec<(&'a Rom, Vec<&'a Rom>)> {
+    let families = family_map(lau);
+    let mut order: Vec<String> = Vec::new();
+    let mut members: std::collections::HashMap<String, Vec<&'a Rom>> = std::collections::HashMap::new();
+    for rom in roms.iter().copied() {
+        let family = families.get(&rom.info.file).cloned().unwrap_or_else(|| rom.info.file.clone());
+        if !members.contains_key(&family) {
+            order.push(family.clone());
+        }
+        members.entry(family).or_default().push(rom);
+    }
+    order
+        .into_iter()
+        .map(|family| {
+            let mut roms = members.remove(&family).unwrap_or_default();
+            let front = lau.prefs.chosen.get(&family).and_then(|file| roms.iter().position(|r| r.info.file == *file)).unwrap_or(0);
+            let shown = roms.remove(front);
+            (shown, roms)
+        })
+        .collect()
+}
+
+/// Décalage de chaque jaquette cachée : elles dépassent à droite, dans la marge de la carte (la carte garde sa taille).
+const STACK_STEP: f32 = 5.0;
+const STACK_MAX: usize = 2;
+
+/// La jaquette, avec derrière elle le bord des autres versions ou zones du même jeu.
+fn cover_stack(c: &mut ChildSpawnerCommands, rom: &Rom, behind: &[&Rom], size: f32) {
+    c.spawn(Node { width: px(size), height: px(size), flex_shrink: 0.0, position_type: PositionType::Relative, ..default() }).with_children(|stack| {
+        // Les jaquettes cachées, un peu plus petites et assombries, dépassent à droite
+        for (k, other) in behind.iter().take(STACK_MAX).enumerate().rev() {
+            let shift = STACK_STEP * (k + 1) as f32;
+            // Plus petite de 2 décalages, posée 3 décalages à droite : elle dépasse d'un décalage
+            let side = size - shift * 2.0;
+            stack.spawn(Node { position_type: PositionType::Absolute, left: px(shift * 3.0), top: px(shift), ..default() }).with_children(|back| {
+                cover(back, other, side);
+                back.spawn((Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(side), height: px(side), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(side.min(80.0) / 8.0)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.25 + 0.15 * k as f32)), BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.35))));
+            });
+        }
+        stack.spawn(Node { position_type: PositionType::Absolute, left: px(0), top: px(0), ..default() }).with_children(|front| cover(front, rom, size));
+    });
+}
+
 fn star(c: &mut ChildSpawnerCommands, lau: &Launcher, file: &str, size: f32) {
     let color = if lau.prefs.is_favorite(file) { GOLD } else { Color::srgb(0.38, 0.4, 0.46) };
     c.spawn((ImageNode::new(lau.star.clone()).with_color(color), Node { width: px(size), height: px(size), ..default() }));
@@ -1159,7 +1288,7 @@ fn toggle_favorite(lau: &mut Launcher, file: &str) {
 // ─────────────────────────────────────────────────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
-fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<GameRegistry>, footer: Option<Res<StudioFooter>>, children: Query<&Children>, grids: Query<&ScrollPosition, With<GridScroll>>) {
+fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, jukebox: Res<Jukebox>, registry: Res<GameRegistry>, footer: Option<Res<StudioFooter>>, children: Query<&Children>, grids: Query<&ScrollPosition, With<GridScroll>>, pages: Query<&ScrollPosition, With<PageScroll>>, jukebox_sides: Query<&ScrollPosition, With<JukeboxSide>>) {
     if !lau.dirty {
         return;
     }
@@ -1170,6 +1299,9 @@ fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<Game
         lau.grid_scroll = 0.0;
     } else if let Ok(position) = grids.single() {
         lau.grid_scroll = position.0.y;
+    }
+    if let Ok(position) = jukebox_sides.single() {
+        lau.jukebox_side_scroll = position.0.y;
     }
     // Dossier retiré à la main : retour à la racine
     if !lau.folder.is_empty() && !lau.folders.contains(&lau.folder) {
@@ -1183,13 +1315,22 @@ fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<Game
     if lau.open.as_ref().is_some_and(|file| !lau.roms.iter().any(|r| r.info.file == *file)) {
         lau.open = None;
     }
+    // Même jeu, même onglet : la zone du bas reste où elle était (réglages changés un par un)
+    let shown = lau.open.clone().map(|file| (file, lau.tab));
+    lau.page_scroll = match pages.single() {
+        Ok(position) if shown.is_some() && shown == lau.page_shown => position.0.y,
+        _ => 0.0,
+    };
+    lau.page_shown = shown;
     let lau = &*lau;
     let footer = footer.map(|f| f.0.clone()).unwrap_or_default();
     commands.entity(content).with_children(|c| {
-        spawn_sidebar(c, lau, &footer);
+        spawn_sidebar(c, lau, &jukebox, &footer);
         c.spawn(Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), height: percent(100), flex_direction: FlexDirection::Column, position_type: PositionType::Relative, ..default() }).with_children(|main| {
             match lau.open.as_ref().and_then(|file| lau.roms.iter().find(|r| r.info.file == *file)) {
                 Some(rom) => spawn_game(main, lau, rom, &registry),
+                None if lau.jukebox_page => spawn_jukebox(main, lau, &jukebox),
+                None if lau.compat => spawn_compat(main, lau),
                 None if lau.roms.is_empty() && lau.folders.is_empty() => spawn_empty(main, lau),
                 None => spawn_library(main, lau),
             }
@@ -1197,7 +1338,7 @@ fn rebuild(mut commands: Commands, mut lau: ResMut<Launcher>, registry: Res<Game
     });
 }
 
-fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
+fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, jukebox: &Jukebox, footer: &str) {
     let font = &lau.font;
     c.spawn((Node { width: px(SIDEBAR_W), flex_shrink: 0.0, height: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::axes(px(0), px(18)), row_gap: px(14), ..default() }, BackgroundColor(SIDEBAR)))
         .with_children(|side| {
@@ -1210,7 +1351,7 @@ fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
                     }
                 });
             // Vue des jeux : 4 carrés
-            let selected = lau.open.is_none();
+            let selected = lau.open.is_none() && !lau.jukebox_page && !lau.compat;
             let (normal, hover) = if selected { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
             button(side, Node { width: px(52), height: px(52), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, row_gap: px(6), border_radius: BorderRadius::all(px(8)), ..default() }, normal, hover)
                 .observe(show_library)
@@ -1223,6 +1364,12 @@ fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
                         });
                     }
                 });
+            // Jukebox, et son petit lecteur quand il joue
+            let (normal, hover) = if lau.jukebox_page && lau.open.is_none() { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+            button(side, Node { padding: UiRect::axes(px(12), px(7)), border_radius: BorderRadius::all(px(8)), ..default() }, normal, hover)
+                .observe(open_jukebox)
+                .with_child(text(font, "Jukebox", 14.0, TEXT));
+            spawn_mini_player(side, lau, jukebox);
             // Favoris
             side.spawn((
                 Node { flex_grow: 1.0, flex_basis: px(0), min_height: px(0), width: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(10), padding: UiRect::vertical(px(2)), overflow: Overflow::scroll_y(), ..default() },
@@ -1246,6 +1393,8 @@ fn spawn_sidebar(c: &mut ChildSpawnerCommands, lau: &Launcher, footer: &str) {
 
 fn show_library(_: On<Activate>, mut lau: ResMut<Launcher>) {
     lau.open = None;
+    lau.compat = false;
+    lau.jukebox_page = false;
     lau.tag_input = None;
     lau.dirty = true;
 }
@@ -1257,6 +1406,12 @@ fn open_game(file: String) -> impl FnMut(On<Activate>, ResMut<Launcher>) {
             return;
         }
         info!("jeu ouvert : {file}");
+        if let Some(family) = family_map(&lau).get(&file).cloned() {
+            if lau.prefs.chosen.get(&family) != Some(&file) {
+                lau.prefs.chosen.insert(family, file.clone());
+                lau.prefs.store();
+            }
+        }
         lau.open = Some(file.clone());
         lau.tab = Tab::Play;
         lau.confirm_remove = None;
@@ -1272,6 +1427,7 @@ fn spawn_empty(main: &mut ChildSpawnerCommands, lau: &Launcher) {
         empty.spawn(text(font, tr("No games", "Aucun jeu"), 32.0, TEXT));
         empty.spawn(text(font, tr("Drag a DS rom (.nds, .dsi) into this window or choose it to add it to the launcher.", "Glissez une rom DS (.nds, .dsi) dans cette fenetre ou choisissez-la pour l'ajouter au launcher."), 18.0, TEXT));
         add_games_button(empty, font, ITEM_ON, Color::srgb(0.3, 0.44, 0.74), 16.0);
+        compat_button(empty, font, 16.0);
         empty.spawn(text(font, t!("It will be copied to {}", "Elle sera copiee dans {}", library::rom_dir().display()), 14.0, DIM));
     });
 }
@@ -1280,7 +1436,8 @@ fn spawn_library(main: &mut ChildSpawnerCommands, lau: &Launcher) {
     let font = &lau.font;
     let roms = shown_roms(lau);
     let folders = shown_folders(lau);
-    let count = roms.len();
+    // En grille, les versions et zones d'un jeu sont une seule carte
+    let count = if lau.prefs.view == LibraryView::Grid { collapse_families(lau, &roms).len() } else { roms.len() };
     let searching = !lau.search.trim().is_empty();
     let games = if count == 1 { tr("1 game", "1 jeu").to_string() } else { t!("{count} games", "{count} jeux") };
     let empty_folder = !searching && count == 0 && !lau.folder.is_empty() && folders.is_empty();
@@ -1305,6 +1462,7 @@ fn spawn_library(main: &mut ChildSpawnerCommands, lau: &Launcher) {
                 lau.dirty = true;
             })
             .with_child(text(font, tr("New folder", "Nouveau dossier"), 14.0, TEXT));
+        compat_button(bar, font, 14.0);
         add_games_button(bar, font, ITEM_ON, Color::srgb(0.3, 0.44, 0.74), 14.0);
         for (view, name) in view_names() {
             view_button(bar, font, view, name);
@@ -1514,12 +1672,12 @@ fn spawn_grid(area: &mut ChildSpawnerCommands, lau: &Launcher, roms: &[&Rom], fo
                     card.spawn((text(font, games_in_folder(lau, folder), 12.0, DIM), Node { width: percent(100), ..default() }));
                 });
         }
-        for rom in roms.iter().copied() {
+        for (rom, behind) in collapse_families(lau, roms) {
             button(grid, Node { width: px(190), height: px(268), flex_shrink: 0.0, flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(10)), row_gap: px(8), border_radius: BorderRadius::all(px(10)), overflow: Overflow::clip(), ..default() }, PANEL, ITEM_HOVER)
                 .observe(open_game(rom.info.file.clone()))
                 .observe(start_drag(rom.info.file.clone()))
                 .with_children(|card| {
-                    cover(card, rom, 170.0);
+                    cover_stack(card, rom, &behind, 170.0);
                     if lau.prefs.is_favorite(&rom.info.file) {
                         card.spawn(Node { position_type: PositionType::Absolute, top: px(16), right: px(16), ..default() }).with_children(|b| star(b, lau, &rom.info.file, 22.0));
                     }
@@ -1585,6 +1743,303 @@ fn spawn_list(area: &mut ChildSpawnerCommands, lau: &Launcher, roms: &[&Rom], fo
                 });
         }
     });
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  La page « Jeux compatibles » : tous les jeux DS, ce qui tourne, avec quel runtime, et les mods
+// ─────────────────────────────────────────────────────────────────────────
+
+const WARN: Color = Color::srgb(0.85, 0.55, 0.2);
+
+fn compat_button(c: &mut ChildSpawnerCommands, font: &Fonts, size: f32) {
+    button(c, button_node(), ITEM, ITEM_HOVER)
+        .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+            lau.compat = true;
+            lau.jukebox_page = false;
+            lau.compat_shown = COMPAT_PAGE;
+            lau.open = None;
+            lau.search_focus = false;
+            lau.scroll_reset = true;
+            lau.dirty = true;
+            crate::compat_list::fetch_base_mods();
+        })
+        .with_child(text(font, tr("Compatible games", "Jeux compatibles"), size, TEXT));
+}
+
+/// La liste des mods de base vient d'arriver : la page se refait.
+fn poll_compat(mut lau: ResMut<Launcher>, mut seen: Local<u64>) {
+    let now = crate::compat_list::base_revision();
+    if now != *seen {
+        *seen = now;
+        if lau.compat && lau.open.is_none() {
+            lau.dirty = true;
+        }
+    }
+}
+
+fn support_label(support: crate::compat_list::Support) -> (&'static str, Color) {
+    use crate::compat_list::Support;
+    match support {
+        Support::Playable => (tr("Playable", "Jouable"), GOOD),
+        Support::Experimental => (tr("Experimental", "Experimental"), WARN),
+        Support::None => (tr("Not yet", "Pas encore"), DIM),
+    }
+}
+
+fn spawn_compat(main: &mut ChildSpawnerCommands, lau: &Launcher) {
+    use crate::compat_list::{self as compat, Support};
+    let font = &lau.font;
+    // Code du jeu -> rom de la bibliothèque
+    let mut owned: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for rom in &lau.roms {
+        owned.entry(rom.info.code.to_uppercase()).or_insert_with(|| rom.info.file.clone());
+    }
+    let mods = compat::mod_map(owned.keys().map(String::as_str));
+    let games = compat::catalog();
+    let best = |g: &compat::Game| {
+        let supports: Vec<Support> = g.versions.iter().map(|v| compat::support(&v.code)).collect();
+        if supports.contains(&Support::Playable) {
+            Support::Playable
+        } else if supports.contains(&Support::Experimental) {
+            Support::Experimental
+        } else {
+            Support::None
+        }
+    };
+    let has_mods = |g: &compat::Game| g.versions.iter().any(|v| !mods.of(&v.code).is_empty());
+    let is_mine = |g: &compat::Game| g.versions.iter().any(|v| owned.contains_key(&v.code.to_uppercase()));
+    let query = lau.search.trim().to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let filter = lau.compat_filter;
+    let shown: Vec<&compat::Game> = games
+        .iter()
+        .filter(|g| words.iter().all(|w| g.search.contains(w)))
+        .filter(|g| match filter {
+            CompatFilter::Playable => best(g) == Support::Playable,
+            CompatFilter::Native => best(g) != Support::None,
+            CompatFilter::WithMods => has_mods(g),
+            CompatFilter::Mine => is_mine(g),
+            CompatFilter::All => true,
+        })
+        .collect();
+    let playable = games.iter().filter(|g| best(g) == Support::Playable).count();
+    let native = games.iter().filter(|g| best(g) != Support::None).count();
+    let modded = games.iter().filter(|g| has_mods(g)).count();
+
+    main.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(16), px(8)), ..default() }).with_children(|bar| {
+        button(bar, button_node(), ITEM, ITEM_HOVER)
+            .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                lau.compat = false;
+                lau.scroll_reset = true;
+                lau.dirty = true;
+            })
+            .with_child(text(font, tr("<- Back", "<- Retour"), 14.0, TEXT));
+        let title = t!(
+            "{} DS games   -   {playable} playable, {native} with a native module, {modded} with mods",
+            "{} jeux DS   -   {playable} jouables, {native} avec un module natif, {modded} avec des mods",
+            games.len()
+        );
+        bar.spawn((text(font, title, 16.0, DIM), Node { flex_grow: 1.0, ..default() }));
+    });
+    // Recherche (la même que celle de la vue des jeux)
+    main.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(8)), ..default() }).with_children(|row| {
+        let (border, shown_text, color) = match (lau.search_focus, lau.search.is_empty()) {
+            (true, _) => (ITEM_ON, format!("{}_", lau.search), TEXT),
+            (false, false) => (BORDER, lau.search.clone(), TEXT),
+            (false, true) => (BORDER, tr("Search: name, game code (AL7E), region, release number... (Ctrl+F)", "Rechercher : nom, code du jeu (AL7E), zone, numero de sortie... (Ctrl+F)").to_string(), DIM),
+        };
+        button(row, Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), justify_content: JustifyContent::FlexStart, padding: UiRect::axes(px(12), px(8)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(6)), ..default() }, PANEL, PANEL)
+            .insert((BorderColor::all(border), SearchBox))
+            .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                lau.search_focus = true;
+                lau.dirty = true;
+            })
+            .with_child(text(font, shown_text, 15.0, color));
+        if !lau.search.is_empty() {
+            button(row, button_node(), ITEM, ITEM_HOVER)
+                .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                    lau.search.clear();
+                    lau.search_focus = false;
+                    lau.scroll_reset = true;
+                    lau.dirty = true;
+                })
+                .with_child(text(font, tr("Clear", "Effacer"), 14.0, TEXT));
+        }
+    });
+    // Filtres
+    main.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(4), row_gap: px(4), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(6)), ..default() }).with_children(|row| {
+        row.spawn((text(font, tr("Show:", "Montrer :"), 13.0, DIM), Node { margin: UiRect::right(px(4)), ..default() }));
+        for choice in CompatFilter::ALL {
+            let (normal, hover) = if filter == choice { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+            button(row, Node { padding: UiRect::axes(px(9), px(5)), ..button_node() }, normal, hover)
+                .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                    lau.compat_filter = choice;
+                    lau.compat_shown = COMPAT_PAGE;
+                    lau.scroll_reset = true;
+                    lau.dirty = true;
+                })
+                .with_child(text(font, choice.label(), 13.0, TEXT));
+        }
+    });
+    // Légende, et ce qu'on sait des mods
+    main.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(14), row_gap: px(4), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(0), px(8)), ..default() }).with_children(|row| {
+        for (label, color) in [support_label(Support::Playable), support_label(Support::Experimental), support_label(Support::None)] {
+            row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(5), ..default() }).with_children(|item| {
+                item.spawn((Node { width: px(12), height: px(12), border_radius: BorderRadius::all(px(3)), ..default() }, BackgroundColor(color)));
+                item.spawn(text(font, label, 12.0, DIM));
+            });
+        }
+        row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(5), ..default() }).with_children(|item| {
+            item.spawn((Node { width: px(12), height: px(12), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(3)), ..default() }, BorderColor::all(GOLD)));
+            item.spawn(text(font, tr("has mods", "a des mods"), 12.0, DIM));
+        });
+        let note = if !crate::mod_packs::base_enabled() {
+            Some((tr("Base mods are off (Options > Launcher): only installed mods are shown.", "Mods de base coupes (Options > Launcher) : seuls les mods installes sont montres.").to_string(), DIM))
+        } else if compat::base_failed() {
+            Some((tr("The base mods repository could not be read (no network?).", "Le depot des mods de base n'a pas pu etre lu (pas de reseau ?).").to_string(), BAD))
+        } else if !mods.any_game.is_empty() {
+            Some((t!("Work with every game: {}", "Vont avec tous les jeux : {}", mods.any_game.join(", ")), DIM))
+        } else {
+            None
+        };
+        if let Some((note, color)) = note {
+            row.spawn(text(font, note, 12.0, color));
+        }
+    });
+
+    let limit = lau.compat_shown.max(COMPAT_PAGE);
+    main.spawn((
+        Node { flex_grow: 1.0, flex_basis: px(0), min_height: px(0), width: percent(100), overflow: Overflow::scroll_y(), ..default() },
+        ScrollPosition(Vec2::new(0.0, lau.grid_scroll)),
+        Hovered::default(),
+        Scrollable,
+        GridScroll,
+    ))
+    .with_children(|area| {
+        area.spawn(Node { width: percent(100), height: auto(), flex_direction: FlexDirection::Column, row_gap: px(6), padding: UiRect::new(px(MAIN_PAD), px(MAIN_PAD), px(4), px(84)), ..default() }).with_children(|list| {
+            if shown.is_empty() {
+                list.spawn(text(font, tr("No game matches.", "Aucun jeu ne correspond."), 16.0, DIM));
+                return;
+            }
+            for game in shown.iter().take(limit) {
+                spawn_compat_game(list, font, game, &owned, &mods);
+            }
+            if shown.len() > limit {
+                let left = shown.len() - limit;
+                button(list, Node { align_self: AlignSelf::Center, margin: UiRect::top(px(8)), ..button_node() }, ITEM, ITEM_HOVER)
+                    .observe(|_: On<Activate>, mut lau: ResMut<Launcher>| {
+                        lau.compat_shown = lau.compat_shown.max(COMPAT_PAGE) + 300;
+                        lau.dirty = true;
+                    })
+                    .with_child(text(font, t!("Show more ({left} left)", "Afficher plus ({left} restants)"), 14.0, TEXT));
+            }
+        });
+    });
+}
+
+fn spawn_compat_game(list: &mut ChildSpawnerCommands, font: &Fonts, game: &crate::compat_list::Game, owned: &std::collections::HashMap<String, String>, mods: &crate::compat_list::ModMap) {
+    use crate::compat_list::{self as compat, Support};
+    let supports: Vec<Support> = game.versions.iter().map(|v| compat::support(&v.code)).collect();
+    let best = if supports.contains(&Support::Playable) {
+        Support::Playable
+    } else if supports.contains(&Support::Experimental) {
+        Support::Experimental
+    } else {
+        Support::None
+    };
+    let mine = game.versions.iter().any(|v| owned.contains_key(&v.code.to_uppercase()));
+    list.spawn((Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, row_gap: px(6), padding: UiRect::axes(px(12), px(9)), border_radius: BorderRadius::all(px(6)), ..default() }, BackgroundColor(PANEL))).with_children(|card| {
+        card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(12), ..default() }).with_children(|top| {
+            top.spawn((text(font, game.title.clone(), 15.0, TEXT), Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), ..default() }));
+            if mine {
+                top.spawn(text(font, tr("In your library", "Dans ta bibliotheque"), 12.0, INFO));
+            }
+            let (label, color) = support_label(best);
+            top.spawn(text(font, label, 13.0, color));
+        });
+        // Une pastille par version : couleur = ce qui tourne, bord doré = des mods ; une version de la bibliothèque s'ouvre d'un clic
+        card.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(5), row_gap: px(5), ..default() }).with_children(|chips| {
+            for (version, support) in game.versions.iter().zip(&supports) {
+                let fill = match support {
+                    Support::Playable => PLAY,
+                    Support::Experimental => WARN,
+                    Support::None => ITEM,
+                };
+                let border = if mods.of(&version.code).is_empty() { Color::NONE } else { GOLD };
+                let node = Node { padding: UiRect::axes(px(7), px(3)), border: UiRect::all(px(2)), border_radius: BorderRadius::all(px(4)), ..default() };
+                let label = version_label(version);
+                match owned.get(&version.code.to_uppercase()) {
+                    Some(file) => {
+                        button(chips, node, fill, ITEM_HOVER).insert(BorderColor::all(border)).observe(open_game(file.clone())).with_child(text(font, format!("{label}  >"), 12.0, TEXT));
+                    }
+                    None => {
+                        chips.spawn((node, BackgroundColor(fill), BorderColor::all(border))).with_child(text(font, label, 12.0, if *support == Support::None { DIM } else { TEXT }));
+                    }
+                }
+            }
+        });
+        // Les versions qui tournent ou qui ont des mods : par quel runtime, et lesquels. Une ligne par code (les révisions le partagent)
+        let mut done: Vec<&str> = Vec::new();
+        for (version, support) in game.versions.iter().zip(&supports) {
+            let names = mods.of(&version.code);
+            if (*support == Support::None && names.is_empty()) || done.contains(&version.code.as_str()) {
+                continue;
+            }
+            done.push(&version.code);
+            let mut parts = vec![format!("{} ({})", version.code, regions_of(version))];
+            if *support != Support::None {
+                parts.push(support_label(*support).0.to_string());
+                parts.push(match compat::runtime(&version.code) {
+                    Some((repo, v)) => t!("own runtime: {repo} v{v}", "son runtime : {repo} v{v}"),
+                    None => tr("common runtime (toolbox)", "runtime commun (boite a outils)").to_string(),
+                });
+            }
+            if !names.is_empty() {
+                parts.push(t!("mods: {}", "mods : {}", names.join(", ")));
+            }
+            let color = if names.is_empty() { DIM } else { GOLD };
+            card.spawn(text(font, parts.join("   -   "), 12.0, color));
+            // Où il s'arrête à l'essai (plantage, blocage), quand c'est noté
+            if let Some(stops) = crate::native_game::game_state(&version.code).and_then(|g| g.stops) {
+                card.spawn(text(font, t!("{}: stops {}", "{} : s'arrete {}", version.code, stops), 12.0, WARN));
+            }
+        }
+    });
+}
+
+fn regions_of(version: &crate::compat_list::Version) -> String {
+    if version.regions.is_empty() {
+        return "?".to_string();
+    }
+    version.regions.iter().map(|r| crate::compat_list::region_name(r)).collect::<Vec<_>>().join("/")
+}
+
+/// « USA  AL7E », « Europe  0562  Rev 1  demo » : la zone, puis le code (sinon le numéro de sortie), puis ce qui distingue la version.
+fn version_label(version: &crate::compat_list::Version) -> String {
+    let mut label = regions_of(version);
+    let id = if version.code.is_empty() { &version.number } else { &version.code };
+    if !id.is_empty() {
+        label.push_str("  ");
+        label.push_str(id);
+    }
+    if !version.revision.is_empty() {
+        label.push_str("  ");
+        label.push_str(&version.revision);
+    }
+    if version.kind == "demo" {
+        label.push_str(tr("  demo", "  demo"));
+    }
+    for flag in &version.flags {
+        let shown = match flag.as_str() {
+            "DSi" | "Kiosk" | "Wi-Fi Kiosk" | "Beta" | "Proto" => flag.as_str(),
+            // Seule copie connue de cette sortie, abîmée
+            "Mauvais dump" => "[b]",
+            _ => continue,
+        };
+        label.push_str("  ");
+        label.push_str(shown);
+    }
+    label
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1822,21 +2277,87 @@ fn spawn_game(main: &mut ChildSpawnerCommands, lau: &Launcher, rom: &Rom, regist
         let beside = COVER + 20.0;
         let (top, rest): (Top, Rest) = match lau.tab {
             Tab::Play => play_tab(rom, registry),
-            Tab::Modding => modding_tab(rom, registry, lau.mod_link.clone(), lau.typing_host),
+            Tab::Modding => modding_tab(rom, registry, ModInput { link: lau.mod_link.clone(), typing_host: lau.typing_host, typing_setting: lau.typing_setting.clone(), binding: lau.binding.clone() }),
             Tab::Description => description_tab(lau, rom),
             Tab::Settings => settings_tab(lau, rom, registry),
         };
-        zone.spawn(Node { flex_shrink: 0.0, min_height: px(MAIN_PAD + COVER - HEADER_H + 14.0), flex_direction: FlexDirection::Column, row_gap: px(10), padding: UiRect::new(px(beside - 2.0), px(20), px(16), px(10)), ..default() }).with_children(|t| top(t, font));
+        zone.spawn(Node { flex_shrink: 0.0, min_height: px(MAIN_PAD + COVER - HEADER_H + 14.0), flex_direction: FlexDirection::Column, row_gap: px(10), padding: UiRect::new(px(beside - 2.0), px(20), px(16), px(10)), ..default() }).with_children(|t| {
+            spawn_variants(t, lau, rom);
+            top(t, font)
+        });
         zone.spawn((
             Node { flex_grow: 1.0, flex_basis: px(0), min_height: px(0), flex_direction: FlexDirection::Column, row_gap: px(8), padding: UiRect::new(px(20), px(20), px(4), px(70)), overflow: Overflow::scroll_y(), ..default() },
-            ScrollPosition::default(),
+            ScrollPosition(Vec2::new(0.0, lau.page_scroll)),
             Hovered::default(),
             Scrollable,
+            PageScroll,
         ))
         .with_children(|r| rest(r, font));
     });
     // L'image, par-dessus le coin de la zone du bas
     main.spawn((Node { position_type: PositionType::Absolute, top: px(MAIN_PAD), left: px(MAIN_PAD), ..default() }, GlobalZIndex(1))).with_children(|b| cover(b, rom, COVER));
+}
+
+/// Hauteur d'une ligne d'onglets de version ou de zone : la place reste prise sans eux, la page ne bouge pas d'un jeu à l'autre.
+const VARIANT_ROW_H: f32 = 32.0;
+
+/// Les onglets des autres versions (même jeu, autre code) et des autres zones (même code, autre région) de ce jeu.
+/// Sans autre version ou zone, la ligne reste là, vide.
+fn spawn_variants(t: &mut ChildSpawnerCommands, lau: &Launcher, rom: &Rom) {
+    let font = &lau.font;
+    let families = family_map(lau);
+    let family = families.get(&rom.info.file).cloned().unwrap_or_default();
+    let mut members: Vec<&Rom> = lau.roms.iter().filter(|r| families.get(&r.info.file) == Some(&family)).collect();
+    members.sort_by(|a, b| (&a.info.code, &a.info.file).cmp(&(&b.info.code, &b.info.file)));
+    let game = |r: &Rom| r.info.code.get(..3).unwrap_or(&r.info.code).to_string();
+    let this_game = game(rom);
+    // Une version = un code de jeu ; on y garde la même zone si elle existe
+    let mut versions: Vec<(String, &Rom)> = Vec::new();
+    for member in &members {
+        if versions.iter().any(|(g, _)| *g == game(member)) {
+            continue;
+        }
+        let same_zone = members.iter().find(|r| game(r) == game(member) && r.info.region() == rom.info.region()).copied().unwrap_or(member);
+        versions.push((game(member), same_zone));
+    }
+    let zones: Vec<&Rom> = members.iter().filter(|r| game(r) == this_game).copied().collect();
+    let tab_row = |t: &mut ChildSpawnerCommands, title: &str, items: Vec<(String, String, bool)>| {
+        t.spawn(Node { height: px(VARIANT_ROW_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), overflow: Overflow::clip(), ..default() }).with_children(|row| {
+            if items.len() < 2 {
+                return;
+            }
+            row.spawn((text(font, title.to_string(), 13.0, DIM), Node { width: px(70), flex_shrink: 0.0, ..default() }));
+            for (label, file, on) in items {
+                let (normal, hover) = if on { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+                let family = family.clone();
+                button(row, Node { height: px(VARIANT_ROW_H - 4.0), padding: UiRect::axes(px(12), px(0)), ..button_node() }, normal, hover)
+                    .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| show_variant(&mut lau, &family, &file))
+                    .with_child(text(font, label, 14.0, TEXT));
+            }
+        });
+    };
+    let versions = versions
+        .into_iter()
+        .map(|(g, r)| {
+            (library::version_name(&r.info.title, &r.info.file), r.info.file.clone(), g == this_game)
+        })
+        .collect();
+    tab_row(t, tr("Version", "Version"), versions);
+    let zones = zones.into_iter().map(|r| (r.info.region().to_string(), r.info.file.clone(), r.info.file == rom.info.file)).collect();
+    tab_row(t, tr("Zone", "Zone"), zones);
+}
+
+/// Passe à une autre version ou zone : sa page (et sa jaquette), et c'est elle que la vue des jeux montre ensuite.
+fn show_variant(lau: &mut Launcher, family: &str, file: &str) {
+    if lau.open.as_deref() == Some(file) {
+        return;
+    }
+    lau.open = Some(file.to_string());
+    lau.prefs.chosen.insert(family.to_string(), file.to_string());
+    lau.prefs.store();
+    lau.confirm_remove = None;
+    lau.tag_input = None;
+    lau.dirty = true;
 }
 
 type Top = Box<dyn FnOnce(&mut ChildSpawnerCommands, &Fonts)>;
@@ -1864,6 +2385,7 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
     let experimental = native.is_some() && crate::native_game::is_experimental(&rom.info.code);
     let code = rom.info.code.clone();
     let code_for_state = code.clone();
+    let code_for_log = code.clone();
     let state = crate::native_game::preparation(&code);
     let path = rom.info.path.clone();
     let original = path.clone();
@@ -1905,6 +2427,28 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
                     play_version_button(t, font, tr("Play with mods", "Jouer avec les mods"), id, rom, true);
                 }
             }
+            // Mise à jour du runtime de ce jeu : proposée, jamais imposée ; la version installée reste jouable
+            if let Some(message) = crate::native_game::job_message(&code_for_state).filter(|_| matches!(state, Preparation::Ready)) {
+                t.spawn(text(font, t!("{message} You can keep playing the installed version.", "{message} Vous pouvez continuer a jouer a la version installee."), 15.0, DIM));
+            } else if let Some((installed, latest)) = crate::native_game::runtime_update(&code_for_state) {
+                t.spawn(text(font, t!("Update available for this game: runtime version {latest} (installed: {installed}). Installing it prepares the game again (about two minutes).", "Mise a jour disponible pour ce jeu : runtime version {latest} (installee : {installed}). L'installer prepare a nouveau le jeu (environ deux minutes)."), 15.0, GOLD));
+                t.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8), ..default() }).with_children(|row| {
+                    let (code, path) = (code_for_state.clone(), original.clone());
+                    button(row, button_node(), PLAY, PLAY_HOVER)
+                        .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                            crate::native_game::update_runtime(&code, &path);
+                            lau.dirty = true;
+                        })
+                        .with_child(text(font, tr("Install the update", "Installer la mise a jour"), 15.0, TEXT));
+                    let code = code_for_state.clone();
+                    button(row, button_node(), ITEM, ITEM_HOVER)
+                        .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                            crate::native_game::ignore_update(&code);
+                            lau.dirty = true;
+                        })
+                        .with_child(text(font, tr("Don't offer it again", "Ne plus la proposer"), 15.0, TEXT));
+                });
+            }
             match &state {
                 Preparation::Running(message) if !message.is_empty() => {
                     t.spawn(text(font, t!("{message} You can keep using the launcher.", "{message} Vous pouvez continuer a utiliser le launcher."), 15.0, DIM));
@@ -1933,6 +2477,9 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
                 };
                 t.spawn(text(font, t!("Code matched: {}   C: {}   Data: {}", "Code decompile : {}   C : {}   Donnees : {}", percent(game.code), percent(game.c), percent(game.data)), 15.0, TEXT));
                 t.spawn(text(font, t!("Playability: {play}", "Jouabilite : {play}"), 15.0, TEXT));
+                if let Some(stops) = &game.stops {
+                    t.spawn(text(font, t!("Where it stops: {stops}", "Ou ca s'arrete : {stops}"), 15.0, WARN));
+                }
             }
             if experimental {
                 t.spawn(text(font, tr("Experimental: this game may crash or show nothing yet.", "Experimental : ce jeu peut planter ou ne rien afficher pour l'instant."), 15.0, DIM));
@@ -1946,10 +2493,69 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
                 };
                 t.spawn(text(font, message, 15.0, GOLD));
             }
+            // Accélération : du launcher, pas d'un mod, mais seulement en jouant avec des mods
+            if crate::mods::available(&code_for_state) {
+                use crate::game_options::SpeedKey;
+                let options = crate::game_options::get();
+                let on = options.speed_enabled(Some(&code_for_state));
+                let key = |which| crate::native_game::key_code_label(options.speed_key(Some(&code_for_state), which));
+                let line = t!(
+                    "Speed-up with mods: {} normal / x{}, {} faster, {} slower",
+                    "Acceleration avec les mods : {} normale / x{}, {} plus vite, {} moins vite",
+                    key(SpeedKey::Toggle),
+                    options.fast_speed(Some(&code_for_state)) as f32 / 100.0,
+                    key(SpeedKey::Faster),
+                    key(SpeedKey::Slower)
+                );
+                t.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(10), ..default() }).with_children(|row| {
+                    let code = code_for_state.clone();
+                    crate::game_options::spawn_switch(row, on).observe(move |_: On<Activate>| crate::game_options::set_speed(Some(&code), !on));
+                    row.spawn(text(font, line, 14.0, if on { TEXT } else { DIM }));
+                });
+            }
             t.spawn(text(font, summary, 14.0, DIM));
         }),
-        Box::new(|_, _| {}),
+        Box::new(move |r, font| {
+            // Pendant la préparation, et après un échec : ce que font le téléchargement et la génération, ligne par ligne
+            if crate::native_game::job_log(&code_for_log).is_some() {
+                r.spawn(text(font, tr("Preparation log", "Journal de la preparation"), 15.0, TEXT));
+                r.spawn((
+                    Node { flex_grow: 1.0, min_height: px(160), flex_direction: FlexDirection::Column, justify_content: JustifyContent::FlexEnd, overflow: Overflow::clip(), padding: UiRect::all(px(10)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(6)), ..default() },
+                    BorderColor::all(BORDER),
+                    BackgroundColor(BG),
+                    PrepLog(code_for_log.clone()),
+                ));
+            }
+        }),
     )
+}
+
+/// Lignes du journal montrées : le cadre garde les dernières en bas, les plus anciennes sortent par le haut.
+const PREP_LOG_SHOWN: usize = 80;
+
+/// Remplit le journal de l'onglet Jouer avec les dernières lignes de la préparation, deux fois par seconde.
+fn prep_log(mut commands: Commands, lau: Res<Launcher>, time: Res<Time<Real>>, mut next: Local<f64>, mut shown: Local<Option<(Entity, Vec<String>)>>, boxes: Query<(Entity, &PrepLog)>, children: Query<&Children>) {
+    if time.elapsed_secs_f64() < *next {
+        return;
+    }
+    *next = time.elapsed_secs_f64() + 0.5;
+    let Some((entity, PrepLog(code))) = boxes.iter().next() else {
+        *shown = None;
+        return;
+    };
+    let lines = crate::native_game::job_log(code).unwrap_or_default();
+    let lines: Vec<String> = lines[lines.len().saturating_sub(PREP_LOG_SHOWN)..].to_vec();
+    if shown.as_ref().is_some_and(|(e, l)| *e == entity && *l == lines) {
+        return;
+    }
+    clear_children(&mut commands, entity, &children);
+    let font = lau.font.clone();
+    commands.entity(entity).with_children(|c| {
+        for line in &lines {
+            c.spawn(text(&font, line.clone(), 12.0, DIM));
+        }
+    });
+    *shown = Some((entity, lines));
 }
 
 /// L'option « outils de mod » : à télécharger, puis exporter, modifier, appliquer, et revenir aux originaux quand on veut.
@@ -2048,15 +2654,16 @@ fn spawn_start_choice(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str) {
     });
 }
 
-fn spawn_mod_packs(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str, rom: &Path, link: Option<String>, typing_host: bool) {
+fn spawn_mod_packs(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str, rom: &Path, input: &ModInput) {
     use crate::mod_packs;
     mod_packs::offer_base(code);
     spawn_start_choice(r, font, code);
-    let host_typed = if typing_host { link.clone() } else { None };
-    let link = if typing_host { None } else { link };
+    let typing_other = input.typing_host || input.typing_setting.is_some();
+    let host_typed = if input.typing_host { input.link.clone() } else { None };
+    let link = if typing_other { None } else { input.link.clone() };
     r.spawn((Node { height: px(2), margin: UiRect::vertical(px(10)), flex_shrink: 0.0, ..default() }, BackgroundColor(BORDER)));
     r.spawn(text(font, tr("Mods from elsewhere", "Mods venus d'ailleurs"), 18.0, TEXT));
-    r.spawn(text(font, tr("A .zip, .7z, .rar or .tar.gz file, a folder, or a link: drop it here, or use the buttons. A mod only holds game files: nothing is run on your computer.", "Un fichier .zip, .7z, .rar ou .tar.gz, un dossier ou un lien : deposez-le ici, ou utilisez les boutons. Un mod ne contient que des fichiers de jeu : rien n'est execute sur votre ordinateur."), 15.0, DIM));
+    r.spawn(text(font, tr("A .zip, .7z, .rar or .tar.gz file, a folder, or a link: drop it here, or use the buttons. Most mods only hold game files; a mod that runs code on your computer says so before you install it.", "Un fichier .zip, .7z, .rar ou .tar.gz, un dossier ou un lien : deposez-le ici, ou utilisez les boutons. La plupart des mods ne contiennent que des fichiers de jeu ; un mod qui execute du code sur votre ordinateur le dit avant l'installation."), 15.0, DIM));
     r.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(8), ..default() }).with_children(|row| {
         for (folder, label) in [(false, tr("Add a file", "Ajouter un fichier")), (true, tr("Add a folder", "Ajouter un dossier"))] {
             let (code, rom) = (code.to_string(), rom.to_path_buf());
@@ -2139,6 +2746,8 @@ fn spawn_mod_packs(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str, rom: 
                         }
                         if let Some(reason) = &found.refused {
                             about.spawn(text(font, reason.clone(), 14.0, GOLD));
+                        } else if let Some(warning) = &found.warning {
+                            about.spawn(text(font, t!("{warning} Source: {}", "{warning} Source : {}", preview.source), 14.0, GOLD));
                         }
                     });
                     if fits {
@@ -2166,6 +2775,24 @@ fn spawn_mod_packs(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str, rom: 
             if !pack.description.is_empty() {
                 row.spawn(text(font, pack.description.clone(), 14.0, DIM));
             }
+            if let Some(warning) = &pack.warning {
+                let from = if pack.source.is_empty() { tr("a file on this computer", "un fichier de cet ordinateur").to_string() } else { pack.source.clone() };
+                row.spawn(text(font, t!("{warning} Source: {from}", "{warning} Source : {from}"), 14.0, GOLD));
+            }
+            // Ce que le module en a fait à la dernière partie (status.json)
+            match &pack.status {
+                Some((state, _)) if state == "charge" => {
+                    row.spawn(text(font, tr("Loaded at the last game.", "Charge a la derniere partie."), 14.0, DIM));
+                }
+                Some((_, reason)) => {
+                    let reason = reason.clone().unwrap_or_default();
+                    row.spawn(text(font, t!("Not loaded at the last game: {reason}", "Pas charge a la derniere partie : {reason}"), 14.0, GOLD));
+                }
+                None => {}
+            }
+            if pack.has_settings {
+                spawn_mod_settings(row, font, code, &pack.id, input);
+            }
             if pack.network {
                 let saved = mod_packs::host_address(code);
                 row.spawn(text(font, t!("To host, leave the address empty and give the other player your IP address (port {}). To join, type the host's address.", "Pour heberger, laissez l'adresse vide et donnez votre adresse IP a l'autre joueur (port {}). Pour rejoindre, tapez l'adresse de l'hote.", mod_packs::NET_PORT), 14.0, DIM));
@@ -2187,15 +2814,15 @@ fn spawn_mod_packs(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str, rom: 
             }
             row.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(6), ..default() }).with_children(|actions| {
                 let (code_on, rom_on, id_on, enabled) = (code.to_string(), rom.to_path_buf(), pack.id.clone(), pack.enabled);
-                let (normal, hover) = if enabled { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
-                button(actions, button_node(), normal, hover)
-                    .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                actions.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8), margin: UiRect::right(px(6)), ..default() }).with_children(|toggle| {
+                    crate::game_options::spawn_switch(toggle, enabled).observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
                         if !crate::mods::running() {
                             crate::mod_packs::set_enabled(&code_on, &rom_on, &id_on, !enabled);
                             lau.dirty = true;
                         }
-                    })
-                    .with_child(text(font, if enabled { tr("On", "Actif") } else { tr("Off", "Inactif") }, 14.0, TEXT));
+                    });
+                    toggle.spawn(text(font, if enabled { tr("On", "Actif") } else { tr("Off", "Inactif") }, 14.0, if enabled { TEXT } else { DIM }));
+                });
                 // Une mise à jour trouvée s'installe depuis la liste du lien
                 if let Some(version) = mod_packs::update_for(code, &pack.id).filter(|_| !pack.source.is_empty()) {
                     let (code_up, source) = (code.to_string(), pack.source.clone());
@@ -2220,6 +2847,141 @@ fn spawn_mod_packs(r: &mut ChildSpawnerCommands, font: &Fonts, code: &str, rom: 
     }
 }
 
+/// Ce que la page d'un mod est en train de saisir : un texte de réglage, ou une touche.
+#[derive(Clone, Default)]
+struct ModInput {
+    link: Option<String>,
+    typing_host: bool,
+    /// (mod, clé) du réglage texte en cours ; le texte est dans `link`.
+    typing_setting: Option<(String, String)>,
+    /// (mod, clé) du réglage dont on attend la touche.
+    binding: Option<(String, String)>,
+}
+
+/// Les réglages qu'un mod décrit dans son manifeste : la page se construit d'elle-même (`mod_packs::settings_of`).
+fn spawn_mod_settings(row: &mut ChildSpawnerCommands, font: &Fonts, code: &str, id: &str, input: &ModInput) {
+    use crate::mod_packs::{self, Setting};
+    let (settings, presets) = mod_packs::settings_of(code, id);
+    if settings.is_empty() {
+        return;
+    }
+    row.spawn(text(font, tr("Settings (used at the next launch):", "Reglages (pris au prochain lancement) :"), 14.0, DIM));
+    for (setting, value) in settings {
+        let Setting { key, name, kind, min, max, step, choices, .. } = setting;
+        row.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|line| {
+            line.spawn(text(font, name, 14.0, TEXT));
+            let set = |line: &mut ChildSpawnerCommands, label: String, on: bool, new: serde_json::Value| {
+                let (code, id, key) = (code.to_string(), id.to_string(), key.clone());
+                let (normal, hover) = if on { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+                button(line, button_node(), normal, hover)
+                    .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                        crate::mod_packs::set_setting(&code, &id, &key, new.clone());
+                        lau.dirty = true;
+                    })
+                    .with_child(text(font, label, 14.0, TEXT));
+            };
+            match kind.as_str() {
+                "bool" => {
+                    let on = value.as_bool().unwrap_or(false);
+                    set(line, if on { tr("Yes", "Oui") } else { tr("No", "Non") }.to_string(), on, serde_json::Value::from(!on));
+                }
+                "choice" => {
+                    for choice in choices {
+                        let on = value.as_str() == Some(choice.as_str());
+                        set(line, choice.clone(), on, serde_json::Value::from(choice));
+                    }
+                }
+                "int" | "float" => {
+                    let int = kind == "int";
+                    let step = step.unwrap_or(if int { 1.0 } else { 0.1 });
+                    let now = value.as_f64().unwrap_or(0.0);
+                    let clamp = |v: f64| v.max(min.unwrap_or(f64::MIN)).min(max.unwrap_or(f64::MAX));
+                    let number = |v: f64| if int { serde_json::Value::from(v.round() as i64) } else { serde_json::Value::from((v * 1000.0).round() / 1000.0) };
+                    set(line, "-".to_string(), false, number(clamp(now - step)));
+                    line.spawn(text(font, if int { format!("{}", now.round() as i64) } else { format!("{now:.2}") }, 14.0, TEXT));
+                    set(line, "+".to_string(), false, number(clamp(now + step)));
+                }
+                "keybind" => {
+                    let waiting = input.binding.as_ref().is_some_and(|(m, k)| m == id && *k == key);
+                    let shown = if waiting {
+                        tr("Press a key... (Esc cancels)", "Appuyez sur une touche... (Echap annule)").to_string()
+                    } else {
+                        value.as_u64().map_or_else(|| "?".to_string(), |hid| crate::native_game::key_label(hid as u8))
+                    };
+                    let (id, key) = (id.to_string(), key.clone());
+                    let (normal, hover) = if waiting { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+                    button(line, button_node(), normal, hover)
+                        .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                            lau.binding = Some((id.clone(), key.clone()));
+                            lau.dirty = true;
+                        })
+                        .with_child(text(font, shown, 14.0, TEXT));
+                }
+                _ => {
+                    // texte : tapé dans le champ de la page, comme l'adresse de l'hôte
+                    let typing = input.typing_setting.as_ref().is_some_and(|(m, k)| m == id && *k == key);
+                    let current = value.as_str().map(str::to_string).unwrap_or_else(|| if value.is_null() { String::new() } else { value.to_string() });
+                    let shown = if typing { format!("{}_", input.link.clone().unwrap_or_default()) } else if current.is_empty() { tr("(click to type)", "(cliquez pour taper)").to_string() } else { current.clone() };
+                    let (id, key) = (id.to_string(), key.clone());
+                    let (normal, hover) = if typing { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+                    button(line, button_node(), normal, hover)
+                        .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                            if lau.mod_link.is_none() {
+                                lau.mod_link = Some(current.clone());
+                                lau.typing_setting = Some((id.clone(), key.clone()));
+                                lau.dirty = true;
+                            }
+                        })
+                        .with_child(text(font, shown, 14.0, TEXT));
+                }
+            }
+        });
+    }
+    if !presets.is_empty() {
+        row.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(4), align_items: AlignItems::Center, ..default() }).with_children(|line| {
+            line.spawn(text(font, tr("Presets:", "Prereglages :"), 14.0, DIM));
+            for preset in presets {
+                let (code, id) = (code.to_string(), id.to_string());
+                let label = preset.name.clone();
+                button(line, button_node(), ITEM, ITEM_HOVER)
+                    .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                        crate::mod_packs::apply_preset(&code, &id, &preset);
+                        lau.dirty = true;
+                    })
+                    .with_child(text(font, label, 14.0, TEXT));
+            }
+        });
+    }
+}
+
+/// Le choix d'une touche pour un réglage : la prochaine touche enfoncée, Échap annule.
+fn bind_mod_key(mut lau: ResMut<Launcher>, keys: Res<ButtonInput<KeyCode>>) {
+    let Some((id, key)) = lau.binding.clone() else { return };
+    if keys.just_pressed(KeyCode::Escape) {
+        lau.binding = None;
+        lau.dirty = true;
+        return;
+    }
+    let Some(hid) = crate::native_game::hid_pressed(&keys) else { return };
+    let code = lau.open.as_ref().and_then(|file| lau.roms.iter().find(|r| r.info.file == *file)).map(|r| r.info.code.clone());
+    if let Some(code) = code {
+        crate::mod_packs::set_setting(&code, &id, &key, serde_json::Value::from(hid));
+    }
+    lau.binding = None;
+    lau.dirty = true;
+}
+
+/// Refait la page d'un jeu quand ses réglages (`game_options`) changent.
+fn poll_game_options(mut lau: ResMut<Launcher>, mut seen: Local<u64>) {
+    let now = crate::game_options::revision();
+    if now != *seen {
+        *seen = now;
+        if lau.open.is_some() {
+            lau.dirty = true;
+        }
+    }
+}
+
 /// Refait la page d'un jeu quand le travail de l'outil de mod avance.
 fn poll_mods(mut lau: ResMut<Launcher>, mut seen: Local<u64>) {
     let now = crate::mods::revision();
@@ -2231,7 +2993,7 @@ fn poll_mods(mut lau: ResMut<Launcher>, mut seen: Local<u64>) {
     }
 }
 
-fn modding_tab(rom: &Rom, registry: &GameRegistry, link: Option<String>, typing_host: bool) -> (Top, Rest) {
+fn modding_tab(rom: &Rom, registry: &GameRegistry, input: ModInput) -> (Top, Rest) {
     let file = rom.info.file.clone();
     let (code, path) = (rom.info.code.clone(), rom.info.path.clone());
     let native = native_game(registry, &code);
@@ -2250,7 +3012,7 @@ fn modding_tab(rom: &Rom, registry: &GameRegistry, link: Option<String>, typing_
             r.spawn(text(font, tr("Assets: the game's 3D models and images, with their path in the rom.", "Assets : modeles 3D et images du jeu, avec leur chemin dans la rom."), 15.0, DIM));
             r.spawn(text(font, tr("Code: the game's sources, rebuilt and restarted every time you save.", "Code : les sources du jeu, recompilees et relancees a chaque enregistrement."), 15.0, DIM));
             spawn_mods(r, font, &code, &path, native.as_deref());
-            spawn_mod_packs(r, font, &code, &path, link, typing_host);
+            spawn_mod_packs(r, font, &code, &path, &input);
         }),
     )
 }
@@ -2341,6 +3103,9 @@ fn settings_tab(lau: &Launcher, rom: &Rom, registry: &GameRegistry) -> (Top, Res
                 .with_child(text(font, label, 15.0, TEXT));
         }),
         Box::new(move |r, font| {
+            r.spawn(text(font, tr("Keys, speed, sound and language for this game", "Touches, vitesse, son et langue de ce jeu"), 18.0, TEXT));
+            crate::game_options::spawn_editor(r, Some(code.clone()), font.latin.clone());
+            r.spawn((Node { height: px(2), margin: UiRect::vertical(px(10)), flex_shrink: 0.0, ..default() }, BackgroundColor(BORDER)));
             spawn_tags(r, font, &code, &game_tags, &known_tags, tag_input);
             if folders.is_empty() {
                 return;

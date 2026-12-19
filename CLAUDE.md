@@ -12,7 +12,7 @@
 
 - `crates/engine` (nds-engine) : le moteur Bevy. `screens` (moteurs Main/Sub -> canvas 256x192 -> fenetres),
   `link` (fusionnes = 1 fenetre, separes = 2 fenetres, F9/F8, glisser Alt+clic), `input` (boutons DS + stylet, lus dans FixedPreUpdate), `spec` (game.toml),
-  `studio` (registre des jeux, application de la spec), `launcher` (ecran d'accueil : grille/liste, page d'un jeu, favoris, depot d'une rom), `library` (roms du dossier rom, banniere, preferences launcher.toml), `titlebar` (barre de titre dessinee, bouton fusion), `logfile` (journal log/launcher.log a cote de l'exe, `NDSGS_LOG_DIR`),
+  `studio` (registre des jeux, application de la spec), `launcher` (ecran d'accueil : grille/liste, page d'un jeu, favoris, depot d'une rom), `jukebox` (musiques des jeux de la bibliotheque en fond dans le launcher : `music_of` choisit les morceaux parmi les fichiers d'`asset_scan`, `decode_track` les rend en WAV, `loudness_gain`/`apply_gain` = egaliseur de volume ; sources `Source` Mix/Favoris/album/playlist ; page dans `launcher/jukebox_page.rs` ; essai `JUKEBOX_DECODE=4 --example jukebox_scan -- <rom>...` donne le gain de chaque morceau), `compat_list` (page Jeux compatibles : tous les jeux DS de `ds_catalog.tsv`, refait par `tools/ds_catalog.py <jeux-ds-versions.html> <roms No-Intro>`, croises avec l'index natif et les mods du depot de base), `library` (roms du dossier rom, banniere, preferences launcher.toml), `titlebar` (barre de titre dessinee, bouton fusion), `logfile` (journal log/launcher.log a cote de l'exe, `NDSGS_LOG_DIR`),
   `devtools` (F5 fenetre Code, surveillance des sources -> cargo build -> relance avec LaunchOptions),
   `options` (F1 fenetre Options), `controllers` (manettes : controllers/<id>.toml, detection, dessin),
   `activity` (journal des evenements, `activity.jsonl`, montre par le launcher : ce que fait l'app, decompilation, historique ; tout evenement passe par `activity::record`),
@@ -40,6 +40,45 @@ Chaque jeu peut partager un format avec d'autres et en differer sur un detail. R
 2. Ce qui est vrai pour tous les jeux va dans le code commun. Ce qui n'est vrai que pour un jeu s'enregistre pour ce jeu dans `crates/engine/src/game_params.tsv` (`code`, `*.ext` ou `dossier/*.ext`, sorte suivie d'options : `palette=dossier/nom.ncl`, `bpp=4|8`, `bank=n`, `width=n` ; `Other` refuse une devinette fausse), jamais comme une nouvelle devinette qui change les autres jeux. Un nouveau parametre se teste sur tous les jeux.
 3. Une image ne se croit qu'a l'oeil : un decodeur qui accepte un fichier ne prouve rien, sur 60 jeux presque toutes ses images etaient du bruit, et un texte de secours n'est pas une reussite. Les propositions pas encore vues restent dans `game_params_a_voir.tsv` et passent dans la table une fois vues justes.
 4. Apres un changement de la table, augmenter `INDEX_VERSION` (`asset_scan.rs`).
+
+## Runtime natif : un runtime par jeu
+
+Chaque jeu a son runtime dans son propre depot (`native/`, etiquette `runtime-v<n>`, `native/tools/runtime_sync.py`), ou dans son dossier de liolu/All-nds-decomp-games (`games/<L>/<jeu>/native/`, etiquette `<jeu>/runtime-v<n>`, entree de l'index avec `"tag"`) : Harvest Moon, Heroes of Mana, Pokemon Dash, Rayman, Tom et Jerry ; Lego et Les Sims 2 gardent leur depot pour leur version principale ; les versions d'autres pays (zones) ont leur runtime dans leur dossier de liolu/All-nds-decomp-games. Le `native/` du studio n'est que la source commune. Regles :
+
+1. Un changement fait pour un jeu ne change jamais un autre jeu : dans le runtime, tout nouveau comportement est desactive par defaut et s'active par une valeur de ce jeu dans `native/games/patches.json` (`values` : `nds_old_sdk`, `nds_stack_margin`, `nds_stack_reuse`, `nds_long_args`...) ; dans le traducteur, par une cle de ce jeu (`overlays`, `shared_regs`, `stack_args`, `gates`). Sans la cle, le code genere et le module des autres jeux restent identiques.
+2. Les autres jeux ne se reessaient pas sans raison et leurs depots ne se resynchronisent pas sans demande : chaque jeu choisit quand il suit le studio.
+3. Un jeu passe a son propre runtime par son depot (`runtime_sync.py --apply`, commit, `runtime-v1`), puis son entree `"runtime"` dans `native/games/index.json`. Rien n'est publie sans accord.
+
+### Methode pour porter un jeu et faire son runtime
+
+1. Noms du SDK que le runtime remplace (fils `OS_SelectThread`/`OS_*Context`, `OSi_ThreadInfo`, `OSi_IrqThreadQueue`, `TP_*`, `FSi_ReadRomCallback`...) : ceux qui manquent au projet se retrouvent par octets masques et par voisinage avec les jeux qui les nomment, puis se verifient au desassemblage ; ils vont dans `names`/`data` du jeu dans `patches.json`.
+2. Toujours, pour un nouveau jeu : `"arm_stack": true` (appels legers, vraie pile ARM : gcc compile 6 a 8 fois plus vite) et `"lift_parts"` (4 a 8 morceaux compiles en parallele). Objectif : preparation en 1 a 2 minutes par le launcher (`native_build.py --recipe ... --rom ... --arch x86_64`, mesuree) ; au-dela, chercher ce qui coute avant de publier.
+3. Overlays qui se chevauchent : `"overlays": "multi"`. Une video ou un code que le runtime ne sait pas encore faire : `gates` vers `nds_gate_skip`, et le noter. Assembleur qui se passe des registres : `shared_regs`.
+4. Essais sans fenetre (`run_game.sh`, `--keys`, `--dump`, `--peek` avant `--keys`), puis notification a l'utilisateur pour qu'il joue dans le launcher (`decomp\JOUER HM HOM.cmd` comme modele) pendant qu'on lit `runtime.log` et qu'on corrige.
+5. Verifier qu'un jeu sans les nouvelles cles garde un `lifted.c` identique (Tom et Jerry), tests sans rom (`native/tests/runtime_check.py`, `arm2c_test.py`), `TOOLCHAIN` + 1.
+6. Runtime du jeu : `runtime_sync.py <depot> <code> --apply [--bump]` dans un worktree du depot du jeu, exclure `native/` de pre-commit, PR, fusion sur accord, etiquette `runtime-v<n>` sur la fusion, attendre la release, puis l'entree `"runtime"` de l'index et le push du studio (l'index attend que la boite `native-toolchain-<TOOLCHAIN>` soit publiee : relancer « Native index » apres « Native toolchain »).
+   Jeu de liolu/All-nds-decomp-games : `runtime_sync.py <All-nds-decomp-games>/games/<L>/<jeu> <code> --apply --bump` (verrou `build/pipeline.lock` du jeu ; pas de CI copiee, celle du depot sert a tous les jeux), commit avec le chemin `games/<L>/<jeu>/native` seulement (d'autres sessions travaillent dans ce depot), puis `git tag <jeu>/runtime-v<n>` et `git push origin main <jeu>/runtime-v<n>` : la CI « Native runtime » verifie et publie la release (une etiquette a la fois : GitHub ne lance rien quand plus de trois etiquettes sont poussees ensemble). L'entree de l'index est celle que le script affiche : `{"repo": "liolu/All-nds-decomp-games", "version": n, "tag": "<jeu>/runtime-v<n>"}`. Un launcher d'avant `"tag"` chercherait `runtime-v<n>` et echouerait : ne publier une telle entree qu'une fois le launcher qui lit `"tag"` sorti en `stable`.
+7. Le launcher ne lit l'index qu'au demarrage : apres une publication, le relancer.
+8. Version d'un autre pays (zone) d'un jeu deja natif : projet par `new_project.py` du studio de decompilation, puis `native/tools/zone_port.py ... --write` (traduit l'entree de `patches.json`), `export_zone.py`, essais sans fenetre ; ce que `zone_port` ne retrouve pas (SDK different, comme Pokemon Dash coreen) se cherche a la main. Le depot du jeu publie toutes ses zones dans la meme archive (`runtime_sync.py <depot> AL7E,AL7P,AL7J`).
+
+## Notes de version (patch notes)
+
+**Tout ajout ou changement s'inscrit dans `PATCHNOTES.md`**, dans la section « Pas encore publié », dans le meme
+commit que le changement : ce que le joueur voit (ou ce qui change pour un createur de mods, pour le runtime),
+en francais simple, sans jargon. Un correctif qui ne change rien de visible s'y note aussi en une ligne. A la
+publication d'une version (`stable`), la section prend son numero et sa date et une nouvelle section vide commence.
+
+**La liste des jeux compatibles se tient a jour a chaque mise a jour** (page « Jeux compatibles » du launcher, nourrie
+par `native/games/index.json`) : un jeu porte, un jeu qui va plus loin ou qui ne marche plus, dans le meme commit :
+1. sa ligne dans `native/GAMES.md` : `build_all.py <projets> <roms> --only CODE,...` (les autres lignes restent ;
+   `<projets>` peut etre `All-nds-decomp-games/games`, la rom est prise dans `extract/`) ;
+2. `export_recipes.py <projets> <roms> --only CODE,...` pour sa recette et son entree d'`index.json` (le jeu y entre
+   en experimental ; une construction en echec dans GAMES.md n'y entre pas) ; il ne passe
+   dans `PLAYABLE` (`export_recipes.py`, statut ok, pastille verte) qu'une fois joue jusqu'en jeu par l'utilisateur ;
+   quand l'essai de l'utilisateur dit ou le jeu plante ou se bloque, le noter dans `STOPS` (`export_recipes.py`,
+   anglais + francais sans accents, montre sur la page du jeu et dans « Jeux compatibles ») et l'enlever une fois corrige ;
+3. le nom du jeu dans l'entree de `PATCHNOTES.md`.
+Un jeu qui n'est pas dans `index.json` n'apparait pas dans la liste, meme s'il tourne.
 
 ## Branches et versions
 

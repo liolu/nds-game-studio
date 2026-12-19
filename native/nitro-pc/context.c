@@ -2,6 +2,7 @@
  * Registres de l'hote sauvegardes par l'appele, a cote de l'OSContext du SDK (native/MACOS.md 3.3) :
  *   i386 (Windows)        : ebx, esi, edi, ebp, esp, eip
  *   x86_64 (System V)     : rbx, rbp, r12-r15, rsp, rip
+ *   x86_64 (Windows)      : les memes, plus rdi, rsi et xmm6-xmm15
  *   arm64 (ABI d'Apple)   : x19-x29, x30 (lr), sp, d8-d15 ; x18 est reserve au systeme, on n'y touche pas
  * Sans en-tete systeme : le test sans rom (native/tests) compile ce fichier tel quel. */
 #include "nitro.h"
@@ -23,6 +24,16 @@ typedef struct {
 } Slot;
 #define SLOT_SP 4
 #define SLOT_PC 36
+#elif defined(__x86_64__) && defined(_WIN32)
+typedef struct {
+    u32 ctx, cpsr, func, fresh;
+    uptr sp, pc;
+    uptr rbx, rbp, r12, r13, r14, r15, rdi, rsi;
+    u64 xmm[20]; /* xmm6..xmm15 */
+} Slot;
+#define SLOT_SP 16
+#define SLOT_PC 24
+_Static_assert(__builtin_offsetof(Slot, rsi) == 88 && __builtin_offsetof(Slot, xmm) == 96, "decalages du Slot Windows x64");
 #elif defined(__x86_64__)
 typedef struct {
     u32 ctx, cpsr, func, fresh;
@@ -50,6 +61,8 @@ _Static_assert(__builtin_offsetof(Slot, sp) == SLOT_SP && __builtin_offsetof(Slo
 
 enum { SLOTS = 256 }; /* les fils, et les fonctions du jeu avec un catch en cours */
 static Slot slots[SLOTS];
+/* bornes de la pile de chaque fil, pour le systeme (os_set_stack_bounds) : donnees a sa creation, ou relevees a sa premiere sauvegarde */
+static struct { uptr lo, hi; } bounds[SLOTS];
 uptr nds_last_load_sp; /* pile du dernier contexte charge, pour le journal d'un plantage */
 
 static Slot *slot_of(u32 ctx) {
@@ -64,6 +77,7 @@ static Slot *slot_of(u32 ctx) {
 /* appelees par l'assembleur, avant de sauver ou de charger les registres */
 Slot *nds_save_slot(u32 ctx) {
     Slot *s = slot_of(ctx);
+    if (!bounds[s - slots].hi) os_stack_bounds(&bounds[s - slots].lo, &bounds[s - slots].hi);
     s->cpsr = nds_cpsr;
     s->fresh = 0;
     return s;
@@ -74,6 +88,7 @@ Slot *nds_load_slot(u32 ctx) {
     nds_cpsr = s->cpsr;
     if (!s->sp) nds_fatal("contexte sans sauvegarde %x", ctx);
     nds_last_load_sp = s->sp;
+    if (bounds[s - slots].hi) os_set_stack_bounds(bounds[s - slots].lo, bounds[s - slots].hi);
     return s;
 }
 
@@ -96,6 +111,34 @@ __asm__(
     "  mov 36(%eax), %ecx\n  mov $1, %eax\n  jmp *%ecx\n"
     FUNC(nds_run_on_stack)
     "  mov 8(%esp), %eax\n  mov 4(%esp), %esp\n  call *%eax\n  ud2\n");
+#elif defined(__x86_64__) && defined(_WIN32)
+/* comme System V, mais argument dans rcx, 32 octets reserves sous chaque call, et rdi, rsi, xmm6-xmm15 a garder */
+#define XMM_SAVE(op) op " %xmm6, 96(%rax)\n  " op " %xmm7, 112(%rax)\n  " op " %xmm8, 128(%rax)\n  " op " %xmm9, 144(%rax)\n  " \
+    op " %xmm10, 160(%rax)\n  " op " %xmm11, 176(%rax)\n  " op " %xmm12, 192(%rax)\n  " op " %xmm13, 208(%rax)\n  " \
+    op " %xmm14, 224(%rax)\n  " op " %xmm15, 240(%rax)\n"
+#define XMM_LOAD(op) op " 96(%rax), %xmm6\n  " op " 112(%rax), %xmm7\n  " op " 128(%rax), %xmm8\n  " op " 144(%rax), %xmm9\n  " \
+    op " 160(%rax), %xmm10\n  " op " 176(%rax), %xmm11\n  " op " 192(%rax), %xmm12\n  " op " 208(%rax), %xmm13\n  " \
+    op " 224(%rax), %xmm14\n  " op " 240(%rax), %xmm15\n"
+__asm__(
+    ".text\n"
+    FUNC(OS_SaveContext)
+    FUNC(nds_eh_save)
+    "  push %rcx\n  sub $32, %rsp\n  call " SYM(nds_save_slot) "\n  add $32, %rsp\n  pop %rcx\n"
+    "  mov (%rsp), %rcx\n  mov %rcx, 24(%rax)\n  lea 8(%rsp), %rcx\n  mov %rcx, 16(%rax)\n"
+    "  mov %rbx, 32(%rax)\n  mov %rbp, 40(%rax)\n  mov %r12, 48(%rax)\n  mov %r13, 56(%rax)\n"
+    "  mov %r14, 64(%rax)\n  mov %r15, 72(%rax)\n  mov %rdi, 80(%rax)\n  mov %rsi, 88(%rax)\n  "
+    XMM_SAVE("movups")
+    "  xor %eax, %eax\n  ret\n"
+    FUNC(OS_LoadContext)
+    "  sub $40, %rsp\n  call " SYM(nds_load_slot) "\n"
+    "  mov 16(%rax), %rsp\n  mov 32(%rax), %rbx\n  mov 40(%rax), %rbp\n  mov 48(%rax), %r12\n  mov 56(%rax), %r13\n"
+    "  mov 64(%rax), %r14\n  mov 72(%rax), %r15\n  mov 80(%rax), %rdi\n  mov 88(%rax), %rsi\n  "
+    XMM_LOAD("movups")
+    "  mov 24(%rax), %rcx\n  mov $1, %eax\n  jmp *%rcx\n"
+    FUNC(nds_ctx_start)
+    "  mov %rbx, %rcx\n  sub $32, %rsp\n  call *%r12\n  ud2\n"
+    FUNC(nds_run_on_stack)
+    "  mov %rcx, %rsp\n  xor %ebp, %ebp\n  sub $32, %rsp\n  call *%rdx\n  ud2\n");
 #elif defined(__x86_64__)
 /* a l'entree d'une fonction, rsp = 8 modulo 16 ; un call doit partir de rsp = 0 modulo 16 */
 __asm__(
@@ -143,11 +186,32 @@ __asm__(
 
 void nds_ctx_start(void);
 
+/* nds_stack_reuse (patches.json) : pile de l'hote deja prise par ce contexte, ou par un fil termine (etat 2 a +0x64) ; un jeu
+ * qui recree ses fils a chaque scene ne doit pas reserver 1 Mo de plus a chaque fois. 0 : il faut une nouvelle pile. */
+u8 *nds_ctx_reuse(u32 ctx, u32 size) {
+    extern const u32 nds_stack_reuse;
+    if (!nds_stack_reuse) return 0;
+    for (int i = 0; i < SLOTS; i++)
+        if (slots[i].ctx == ctx && bounds[i].lo && bounds[i].hi - bounds[i].lo == size) return (u8 *)bounds[i].lo;
+    for (int i = 0; i < SLOTS; i++) {
+        if (!slots[i].ctx || slots[i].ctx == ctx || !bounds[i].lo || bounds[i].hi - bounds[i].lo != size) continue;
+        if (*(u32 *)DS(slots[i].ctx + 0x64) != 2) continue;
+        u8 *p = (u8 *)bounds[i].lo;
+        slots[i].ctx = 0;
+        bounds[i].lo = bounds[i].hi = 0;
+        return p;
+    }
+    return 0;
+}
+
 /* fil neuf : le premier OS_LoadContext(ctx) appelle entry(ctx) en haut de [stack, stack + size) */
 void nds_ctx_init(u32 ctx, u8 *stack, u32 size, void (*entry)(u32), u32 func) {
     Slot *s = slot_of(ctx);
-    u8 *top = (u8 *)(((uptr)(stack + size) - 64) & ~(uptr)15);
+    extern const u32 nds_stack_margin; /* patches.json, 0 = 64 octets comme avant */
+    u8 *top = (u8 *)(((uptr)(stack + size) - (nds_stack_margin ? nds_stack_margin : 64)) & ~(uptr)15);
     nds_zero((u8 *)s + 4, sizeof(Slot) - 4); /* garde ctx, a la tete des trois versions */
+    bounds[s - slots].lo = (uptr)stack;
+    bounds[s - slots].hi = (uptr)(stack + size);
 #if defined(__i386__)
     u32 *t = (u32 *)top;
     t[1] = ctx; /* argument de entry */
@@ -196,7 +260,10 @@ void nds_eh_leave(u32 key) {
     for (int i = 0; i < SLOTS; i++)
         if (eh_frames[i].key == key) eh_frames[i].key = 0;
     for (int i = 0; i < SLOTS; i++)
-        if (slots[i].ctx == key) slots[i].ctx = 0;
+        if (slots[i].ctx == key) {
+            slots[i].ctx = 0;
+            bounds[i].lo = bounds[i].hi = 0;
+        }
 }
 
 extern u64 OS_LoadContext();
@@ -225,6 +292,6 @@ void nds_dump_threads(void) {
         u32 *st = (u32 *)slots[i].sp;
         int k = 0;
         for (int j = 0; j < 60 && k < 8; j++)
-            if (st[j] >= 0x10000000u && st[j] < 0x11000000u) { nds_log("    %8x", st[j]); k++; }
+            if (st[j] >= 0x10000000u && st[j] < 0x14000000u) { nds_log("    %8x", st[j]); k++; }
     }
 }

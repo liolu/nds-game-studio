@@ -18,10 +18,10 @@ text = open(sys.argv[2], errors="replace").read() if len(sys.argv) > 2 else sys.
 
 def sub(m):
     v = int(m.group(0), 16)
-    if not (0x10000000 <= v < 0x11000000):
+    if not (0x10000000 <= v < 0x14000000):
         return m.group(0)
     i = bisect.bisect_right(addrs, v) - 1
     return "%s+0x%x" % (names[i], v - addrs[i]) if i >= 0 else m.group(0)
 
 
-print(re.sub(r"\b1[0-9a-f]{7}\b", sub, text))
+print(re.sub(r"\b1[0-3][0-9a-f]{6}\b", sub, text))

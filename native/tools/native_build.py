@@ -30,10 +30,11 @@ RUNTIME = HERE.parent / "nitro-pc"
 WIN32 = sys.platform == "win32"
 DARWIN = sys.platform == "darwin"
 WINLIBS = r"C:\Users\thomr\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin"
-# La boite a outils du launcher donne son compilateur ; sinon celui installe sur ce PC
+# La boite a outils du launcher donne son compilateur (NDSGS_COMPILER_BIN : la boite commune, quand le runtime vient du depot
+# du jeu) ; sinon celui installe sur ce PC
 TOOLCHAIN_BIN = HERE.parent.parent / "mingw64" / "bin"
-for bin_dir in (str(TOOLCHAIN_BIN), WINLIBS) if WIN32 else ():
-    if os.path.isdir(bin_dir):
+for bin_dir in (os.environ.get("NDSGS_COMPILER_BIN", ""), str(TOOLCHAIN_BIN), WINLIBS) if WIN32 else ():
+    if bin_dir and os.path.isdir(bin_dir):
         os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
         break
 # Couche systeme du runtime (nitro-pc/os.h) : les sources propres a chaque plateforme, les autres sont communes
@@ -59,11 +60,45 @@ RUNTIME_FLAGS = ["-m32", "-std=gnu11", "-O2", "-Wall", "-Wno-unused", "-fno-buil
 KR_DECL = re.compile(r"^[A-Za-z_][\w \t*]*\b\w+\s*\(\s*\)\s*;", re.M)
 LIFT_FLAGS = ["-m32", "-std=gnu89", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing", "-fno-builtin",
               "-fno-stack-protector", "-mno-stack-arg-probe", "-msse2", "-g1"]
-SYM = re.compile(r"^(\S+) kind:(\w+)(?:\(([^)]*)\))? addr:0x([0-9a-f]+)")
+def project_dirs(root):
+    """Les projets de jeux d'un dossier : a plat (<racine>/<jeu>) ou ranges par lettre comme dans
+    All-nds-decomp-games (<racine>/<L>/<jeu>)."""
+    for d in sorted(Path(root).iterdir()):
+        if not d.is_dir():
+            continue
+        if (d / "config").is_dir():
+            yield d
+        elif len(d.name) == 1:
+            yield from (p for p in sorted(d.iterdir()) if (p / "config").is_dir())
+
+
+def project_code(project):
+    """(version, code du jeu) d'un projet, ou None."""
+    cfg = next(iter(sorted(Path(project).glob("config/*/arm9/config.yaml"))), None)
+    if cfg is None:
+        return None
+    header = Path(project) / "extract" / cfg.parts[-3] / "header.yaml"
+    if not header.exists():
+        return None
+    return cfg.parts[-3], re.search(r"gamecode: (\w+)", header.read_text(errors="replace")).group(1)
+
+
+def project_rom(project, roms=None):
+    """La rom d'un projet : a sa racine, dans extract/ (All-nds-decomp-games), sinon dans le dossier des roms."""
+    rom = next(iter(sorted(Path(project).glob("*.nds"))), None) or next(iter(sorted(Path(project).glob("extract/*.nds"))), None)
+    if rom is None and roms is not None:
+        code = project_code(project)
+        rom = roms.get(code[1]) if code else None
+    return rom
+
+
+SYM = re.compile(r"^(\S+) kind:(\w+)(?:\((.*)\))? addr:0x([0-9a-f]+)")  # (.*) : parentheses dedans (dsprot_range=(...))
 CC = ["gcc", "-m32"]  # tables.c, missing.c
 HOST_PREFIX = "ds_"  # fonctions du jeu hors Windows 32 bits, GAME_FN de nitro.h
 MISSING = re.compile(r"undefined reference to `([^']+)'")  # GNU ld
 EXE = ".exe"
+UNDERSCORE = 1  # les symboles C commencent par _ (Windows 32 bits, Mach-O), pas en Windows 64 bits
+IDENTITY = WIN32  # Windows 32 bits : adresse DS = adresse de l'hote ; --arch x86_64 : fenetre, comme sur Mac
 
 if DARWIN:
     # clang d'Apple (Xcode Command Line Tools) ; -arch choisi dans main(). -ffp-contract=off : sans lui clang fusionne
@@ -94,6 +129,45 @@ def low_priority():
             CC[:0] = ["taskpolicy", "-c", "utility"]
 
 
+def missing_overlay_calls(game):
+    """Appels Thumb vers une adresse sans module (relocs module:none) qui tombent dans un trou d'un overlay (code apres
+    la fin d'une fonction, hors de toute fonction connue) et dont le code y commence par push {.., lr}
+    -> (overlay, debut, fin = fonction suivante, connue ou ajoutee, ou fin du code)."""
+    cfg = game.root / "config" / game.version / "arm9"
+    targets = set()
+    for rf in [cfg / "relocs.txt"] + sorted((cfg / "overlays").glob("*/relocs.txt")):
+        for line in rf.read_text(errors="replace").splitlines():
+            m = re.match(r"from:0x[0-9a-f]+ kind:thumb_call to:0x([0-9a-f]+) module:none", line)
+            if m:
+                targets.add(int(m.group(1), 16))
+    out = []
+    for num, funcs in sorted(game.ov_functions.items()):
+        if num not in game.overlay_images:
+            continue
+        base, raw = game.overlay_images[num]
+        # dsd peut ranger la fin du code en .rodata (HeartGold ov002) : on cherche jusqu'au debut de .data
+        dl = (cfg / "overlays" / ("ov%03d" % num) / "delinks.txt")
+        m = re.search(r"\.data\s+start:0x([0-9a-f]+)", dl.read_text(errors="replace")) if dl.exists() else None
+        code_end = int(m.group(1), 16) if m else base + len(raw)
+        found = []
+        for t in sorted(targets):
+            if not base <= t < code_end - 2 or t in funcs:
+                continue
+            if any(f <= t < f + max(size, 2) for f, (_, size, _) in funcs.items()):
+                continue
+            # le trou doit suivre une fonction Thumb connue de cet overlay (sinon ce sont des donnees d'un autre overlay)
+            prev = max([f for f in funcs if f < t] or [None], key=lambda f: -1 if f is None else f)
+            if prev is None or not funcs[prev][2]:
+                continue
+            if int.from_bytes(raw[t - base : t - base + 2], "little") & 0xFF00 != 0xB500:  # push {.., lr}
+                continue
+            found.append(t)
+        for t in found:
+            nxt = min([f for f in list(funcs) + found if f > t] + [code_end])
+            out.append((num, t, nxt))
+    return out
+
+
 class Game:
     def __init__(self, root, version):
         self.root = Path(root)
@@ -104,9 +178,14 @@ class Game:
         self.relocs = {}
         self.units = []  # (fichier source, [(start, end)])
         self.overlays = []  # (numero, debut du code, fin du code)
+        # "overlays": "multi" (patches.json) : chaque overlay garde ses fonctions et ses relocs, meme a la meme adresse qu'un autre
+        self.main_addrs = set()
+        self.ov_functions = {}  # numero -> {adresse: (nom, taille, thumb)}
+        self.ov_relocs = {}  # numero -> {depuis: (sorte, vers)}
         modules = [cfg] + [p for p in (cfg / "itcm", cfg / "dtcm") if p.exists()]
         modules += sorted(p for p in (cfg / "overlays").glob("*") if p.is_dir()) if (cfg / "overlays").exists() else []
         for m in modules:
+            ov = int(m.name[2:]) if m.parent.name == "overlays" else None
             for line in (m / "symbols.txt").read_text(errors="replace").splitlines():
                 s = SYM.match(line)
                 if not s:
@@ -114,14 +193,21 @@ class Game:
                 name, kind, detail, addr = s.group(1), s.group(2), s.group(3) or "", int(s.group(4), 16)
                 if kind == "function":
                     size = re.search(r"size=0x([0-9a-f]+)", detail)
+                    entry = (name, int(size.group(1), 16) if size else 0, "thumb" in detail)
                     if addr not in self.functions:
-                        self.functions[addr] = (name, int(size.group(1), 16) if size else 0, "thumb" in detail)
+                        self.functions[addr] = entry
+                    if ov is None:
+                        self.main_addrs.add(addr)
+                    else:
+                        self.ov_functions.setdefault(ov, {})[addr] = entry
                 elif kind in ("data", "bss"):
                     self.data.setdefault(name, addr)
             for line in (m / "relocs.txt").read_text(errors="replace").splitlines():
                 r = re.match(r"from:0x([0-9a-f]+) kind:(\w+) to:0x([0-9a-f]+)", line)
                 if r:
                     self.relocs[int(r.group(1), 16)] = (r.group(2), int(r.group(3), 16))
+                    if ov is not None:
+                        self.ov_relocs.setdefault(ov, {})[int(r.group(1), 16)] = (r.group(2), int(r.group(3), 16))
             self.read_delinks(m / "delinks.txt")
             if m.parent.name == "overlays":
                 self.overlays += [(int(m.name[2:]), s, e) for s, e in overlay_code(m / "delinks.txt")]
@@ -183,7 +269,7 @@ def game_patches(code):
 
 
 # Toujours definies : les autres jeux gardent 0, et le runtime sait que la fonction n'existe pas pour eux
-PATCH_VALUES = ["nds_fp_camera", "nds_fp_players", "nds_fp_index", "nds_fp_matrix", "nds_fp_yaw", "nds_fp_heading_a", "nds_fp_heading_b", "nds_fp_render_obj", "nds_fp_arm_slots", "nds_net_screens", "nds_net_menu_screen", "nds_intro_menu_screen", "nds_intro_menu_arg", "nds_intro_back_screen", "nds_free_game_flags", "nds_free_objects", "nds_free_tasks", "nds_free_timers", "nds_free_get_tick", "nds_old_sdk"]
+PATCH_VALUES = ["nds_net_screens", "nds_net_menu_screen", "nds_old_sdk", "nds_stack_margin", "nds_stack_reuse", "nds_long_args", "nds_snd_new_ids", "nds_card_bus", "nds_dma_edge", "nds_nvram", "nds_twl_shared", "nds_gxfifo_irq", "nds_tp_validity", "nds_snd_old_ids", "nds_capture_3d", "nds_vblank_count", "nds_irq_mode", "nds_snd_src_check"]
 
 
 def has_asm(text):
@@ -210,6 +296,162 @@ def nm_defined(objs, jobs):
         return dict(e.map(one, objs))
 
 
+# ------------------------------------------------------------------ overlays qui se chevauchent ("overlays": "multi")
+# Chaque overlay est traduit avec ses propres noms (ovNNN_...). Une adresse ou plusieurs overlays ont une fonction recoit un
+# aiguillage (ovsel_<adresse>) : il regarde quels octets sont charges a cette adresse et appelle la traduction de cet overlay.
+
+def overlay_plan(game):
+    covers = {}
+    for num, start, end in game.overlays:
+        covers.setdefault(num, []).append((start, end))
+    owners = {}
+    for num in sorted(game.ov_functions):
+        if num not in game.overlay_images:
+            continue
+        for addr in game.ov_functions[num]:
+            owners.setdefault(addr, []).append(num)
+    ov_name = {(num, addr): "ov%03d_%s" % (num, f[0]) for num, funcs in game.ov_functions.items() for addr, f in funcs.items()}
+    glob = {addr: ov_name[(nums[0], addr)] if len(nums) == 1 else "ovsel_%08x" % addr for addr, nums in owners.items()}
+    return covers, owners, ov_name, glob
+
+
+def main_memory(game):
+    def mem(addr, n):
+        for base, raw in game.image.values():
+            if base <= addr < base + len(raw):
+                return raw[addr - base : addr - base + n]
+        return None
+    return mem
+
+
+def overlay_memory(num, base, raw, main_mem):
+    def mem(addr, n):
+        if base <= addr < base + len(raw):
+            return raw[addr - base : addr - base + n]
+        return main_mem(addr, n)
+    return mem
+
+
+def lift_multi(lifter, game, names, to_lift, plan):
+    """Traduit le module principal puis chaque overlay, chacun avec ses noms, sa memoire et ses sous-routines."""
+    covers, owners, ov_name, glob = plan
+    main_mem = main_memory(game)
+    main_syms = dict(lifter.symbols)
+    for addr, g in glob.items():
+        main_syms.setdefault(addr, g)
+    ctxs = {None: (main_syms, main_mem, dict(lifter.sizes), {}, "",
+                   {frm for frm, (kind, to) in game.relocs.items() if kind == "load" and (to & ~1) in main_syms})}
+    for num, funcs in sorted(game.ov_functions.items()):
+        if num not in game.overlay_images:
+            continue
+        ranges = covers.get(num, [])
+        syms = {a: n for a, n in main_syms.items() if not any(s <= a < e for s, e in ranges)}
+        syms.update({a: ov_name[(num, a)] for a in funcs})
+        cp = {frm for frm, (kind, to) in game.ov_relocs.get(num, {}).items() if kind == "load" and (to & ~1) in syms}
+        base, raw = game.overlay_images[num]
+        ctxs[num] = (syms, overlay_memory(num, base, raw, main_mem), {a: f[1] for a, f in funcs.items()}, {}, "ov%03d_" % num, cp)
+
+    base_gates = dict(lifter.gates)
+    ov_gates = getattr(lifter, "ov_gates", {})
+
+    def enter(ctx):
+        lifter.symbols, lifter.memory, lifter.sizes, lifter.new_subs, lifter.sub_prefix, lifter.code_ptr = ctxs[ctx]
+        lifter.gates = {**base_gates, **ov_gates.get(ctx, {})} if ov_gates else base_gates
+
+    for _ in range(4):
+        before = len(lifter.flag_funcs) + len(lifter.gosub_funcs)
+        lifter.unhandled = []
+        done = set()
+        queue = [(None, f, names[f], game.functions[f][2]) for f in to_lift]
+        queue += [(num, a, ov_name[(num, a)], f[2]) for num, funcs in sorted(game.ov_functions.items()) if num in ctxs for a, f in funcs.items()]
+        bodies = []
+        cur = -1
+        while queue:
+            ctx, addr, name, thumb = queue.pop()
+            if (ctx, addr) in done:
+                continue
+            done.add((ctx, addr))
+            if ctx != cur:
+                enter(ctx)
+                cur = ctx
+            bodies.append(lifter.lift(name, addr, thumb))
+            for sub_addr, sub_name in list(lifter.new_subs.items()):
+                if (ctx, sub_addr) not in done:
+                    queue.append((ctx, sub_addr, sub_name, thumb))
+        # un appelant d'aiguillage qui lit les drapeaux : chaque candidat doit les rendre
+        for addr, nums in owners.items():
+            if len(nums) > 1 and glob[addr] in lifter.flag_funcs:
+                lifter.flag_funcs.update(ov_name[(n, addr)] for n in nums)
+        if len(lifter.flag_funcs) + len(lifter.gosub_funcs) == before:
+            break
+    enter(None)
+    lifter.gates = base_gates
+    return bodies, done
+
+
+OV_PICK = """
+/* aiguillage des overlays (native_build.ovsel_code) : k = {n, debut de chaque candidat, puis par candidat : m, (decalage, mot) * m} */
+static int ov_match_(u32 a, const u32 *p) { u32 m = p[0], j; for (j = 0; j < m; j++) if (*(volatile u32 *)DS(a + p[1 + 2 * j]) != p[2 + 2 * j]) return 0; return 1; }
+static void *ov_pick_(u32 a, const u32 *k, void *const *f, u32 *last) {
+    u32 n = k[0], i = *last;
+    if (ov_match_(a, k + k[1 + i])) return f[i];
+    for (i = 0; i < n; i++) if (ov_match_(a, k + k[1 + i])) { *last = i; return f[i]; }
+    nds_unhandled("aucun overlay charge ici", a);
+    return f[0];
+}
+"""
+
+
+OV_PICK_FALLBACK = """
+/* "overlay_fallback" (patches.json) : aucun candidat ne ressemble a la memoire -> celui-ci (DS Protect : son code est
+ * dechiffre en tournant, la memoire ne ressemble jamais a l'image de la rom) */
+static void *ov_pick_f_(u32 a, const u32 *k, void *const *f, u32 *last, u32 fb) {
+    u32 n = k[0], i = *last;
+    if (ov_match_(a, k + k[1 + i])) return f[i];
+    for (i = 0; i < n; i++) if (ov_match_(a, k + k[1 + i])) { *last = i; return f[i]; }
+    return f[fb];
+}
+"""
+
+
+def ovsel_code(game, plan, fallback=()):
+    covers, owners, ov_name, glob = plan
+    args = ", ".join(["u32 r0", "u32 r1", "u32 r2", "u32 r3"] + ["u32 a%d" % i for i in range(arm2c.STACK_ARGS)])
+    fwd = ", ".join(["r0", "r1", "r2", "r3"] + ["a%d" % i for i in range(arm2c.STACK_ARGS)])
+    out = [OV_PICK + (OV_PICK_FALLBACK if fallback else "")]
+    for addr in sorted(a for a, nums in owners.items() if len(nums) > 1):
+        nums = owners[addr]
+        words = {}
+        for num in nums:
+            base, raw = game.overlay_images[num]
+            size = max(game.ov_functions[num][addr][1], 4)
+            b = raw[addr - base : addr - base + size]
+            words[num] = [int.from_bytes(b[i : i + 4], "little") for i in range(0, len(b) - 3, 4)] or [0]
+        idx, body = [], []
+        for num in nums:
+            offs = {0}
+            for other in nums:
+                if other != num:
+                    for i, (x, y) in enumerate(zip(words[num], words[other])):
+                        if x != y:
+                            offs.add(i)
+                            break
+            idx.append(1 + len(nums) + len(body))
+            body.append(len(offs))
+            for i in sorted(offs):
+                body += [i * 4, words[num][i]]
+        k = [len(nums)] + idx + body
+        out += ["extern u64 %s();" % ov_name[(n, addr)] for n in nums]
+        out.append("static const u32 ovk_%08x[] = {%s};" % (addr, ",".join("0x%xu" % v for v in k)))
+        out.append("static void *const ovf_%08x[] = {%s};" % (addr, ", ".join("(void *)%s" % ov_name[(n, addr)] for n in nums)))
+        fb = next((i for i, n in enumerate(nums) if n in fallback), None)
+        if fb is None:
+            out.append("u64 ovsel_%08x(%s) { static u32 last_; return ((u64 (*)())ov_pick_(0x%08xu, ovk_%08x, ovf_%08x, &last_))(%s); }" % (addr, args, addr, addr, addr, fwd))
+        else:
+            out.append("u64 ovsel_%08x(%s) { static u32 last_; return ((u64 (*)())ov_pick_f_(0x%08xu, ovk_%08x, ovf_%08x, &last_, %du))(%s); }" % (addr, args, addr, addr, addr, fb, fwd))
+    return "\n".join(out) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("project", nargs="?", help="dossier du projet de jeu ; sans projet : --recipe et --rom")
@@ -221,7 +463,9 @@ def main():
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--with-c", action="store_true", help="compiler aussi le C decompile du jeu (registres par exceptions, plus lent)")
     ap.add_argument("--instrument", action="store_true", help="trace les entrees de fonctions (dernier appels au plantage)")
-    ap.add_argument("--arch", default=None, help="macOS : arm64 ou x86_64 (par defaut celle de ce Mac)")
+    ap.add_argument("--arch", default=None, help="macOS : arm64 ou x86_64 (par defaut celle de ce Mac) ; Windows : x86 (defaut) ou x86_64")
+    ap.add_argument("--no-hooks", action="store_true", help="sans le test d'accroche a l'entree des fonctions traduites (mesures)")
+    ap.add_argument("--insn-hooks", default="", help="instructions accrochables (\"instruction_hooks\" des mods actifs) : 0x...,0x...")
     a = ap.parse_args()
     if not WIN32 and a.with_c:
         # le C matche utilise de vrais pointeurs, 64 bits ici : structures et pointeurs en memoire DS casses (MACOS.md 3.5)
@@ -234,6 +478,18 @@ def main():
         low_priority()
     elif not WIN32:
         sys.exit("pas de profil de compilation pour la plateforme %s" % sys.platform)
+    elif a.arch == "x86_64":
+        # Windows 64 bits : memes options, la memoire DS passe dans une fenetre (DS()) comme sur Mac
+        global IDENTITY, UNDERSCORE
+        IDENTITY = False
+        UNDERSCORE = 0
+        if a.with_c:
+            sys.exit("--with-c : Windows 32 bits seulement")
+        for flags in (GAME_FLAGS, RUNTIME_FLAGS, LIFT_FLAGS, CC):
+            flags[:] = ["-m64" if f == "-m32" else f for f in flags]
+        RUNTIME_FLAGS.extend(["-Werror=pointer-to-int-cast", "-Werror=int-to-pointer-cast"])
+    elif a.arch not in (None, "x86"):
+        sys.exit("--arch : x86 ou x86_64, pas %s" % a.arch)
     if a.recipe:
         game = recipe.RecipeGame(a.recipe, a.rom)
         root, code = Path("."), game.code
@@ -262,12 +518,50 @@ def main():
         game = Game(root, version)
     force = set(filter(None, a.lift.split(",")))
     patches = game_patches(code)
+    if "stack_args" in patches:
+        arm2c.set_stack_args(int(patches["stack_args"]))
     for addr, name in patches.get("names", {}).items():
         addr = int(addr, 16)
         game.functions[addr] = (name, *game.functions[addr][1:])
     game.data.update({name: int(addr, 16) for name, addr in patches.get("data", {}).items()})
     if not patches.get("overlays"):
         game.overlays = []
+    multi = patches.get("overlays") == "multi"
+    if multi:
+        # overlays qui se chevauchent : le module principal ne garde que ses fonctions, chaque overlay est traduit a part
+        game.functions = {addr: game.functions[addr] for addr in game.main_addrs}
+    # "ov_missing_calls" (Pokemon HeartGold) : un appel que dsd n'a rattache a aucun module (module:none) et qui tombe
+    # pile a la fin d'une fonction d'un overlay, sur un push, est une fonction de cet overlay que dsd a ratee
+    if multi and patches.get("ov_missing_calls") and not a.recipe:
+        for num, start, end in missing_overlay_calls(game):
+            game.ov_functions.setdefault(num, {})[start] = ("func_ov%03d_%08x" % (num, start), end - start, True)
+            print("fonction d'overlay ajoutee : ov%03d %x (%d octets)" % (num, start, end - start))
+    # "shared_regs" : les cibles des tables de sauts de l'assembleur ecrit a la main deviennent des points d'entree
+    for lo, hi in patches.get("shared_regs", []):
+        lo, hi = int(lo, 16), int(hi, 16)
+        for at in range(lo, hi, 4):
+            raw = game.memory(at, 4)
+            v = int.from_bytes(raw, "little") if raw and len(raw) == 4 else 0
+            if lo <= v < hi and not v & 3 and v not in game.functions:
+                game.functions[v] = ("func_%08x" % v, 0, False)
+    # "entries" : {adresse: taille} fonctions que le projet a collees a la precedente (saut terminal juste avant),
+    # appelees par une table de pointeurs ; la fonction qui la contenait s'arrete a cette adresse
+    for at, size in patches.get("entries", {}).items():
+        at, size = int(at, 16), int(size, 16)
+        for f, (name, fsize, thumb) in list(game.functions.items()):
+            if f < at < f + fsize:
+                game.functions[f] = (name, at - f, thumb)
+        game.functions[at] = ("func_%08x" % at, size, False)
+        game.main_addrs.add(at)
+    # "merge" : {adresse: taille} assembleur ecrit a la main que le projet a coupe en plusieurs fonctions qui se sautent
+    # dedans (sous-routines internes qui se passent registres et drapeaux) : une seule fonction, les bl deviennent internes
+    for at, size in patches.get("merge", {}).items():
+        at, size = int(at, 16), int(size, 16)
+        for f in [f for f in game.functions if at < f < at + size]:
+            del game.functions[f]
+            game.main_addrs.discard(f)
+        name, _, thumb = game.functions[at]
+        game.functions[at] = (name, size, thumb)
 
     # 1. runtime : ce qu'il definit remplace le jeu
     rt_srcs = runtime_sources()
@@ -283,12 +577,12 @@ def main():
     rt_syms = nm_defined(rt_objs, a.j)
     # la couche systeme (os_*.c) ne remplace rien du jeu : son main (macOS) n'est pas le main du jeu, que crt0 appelle
     os_objs = {obj_for(out, s) for s in rt_srcs if s.name in PLATFORM_SOURCES}
-    rt_defs = {s[1:] for o, syms in rt_syms.items() if o not in os_objs for t, s in syms if t in "TDBR"}
+    rt_defs = {s[UNDERSCORE:] for o, syms in rt_syms.items() if o not in os_objs for t, s in syms if t in "TDBR"}
 
     # 2. C du jeu
     by_addr = sorted(game.functions)
     names = {addr: game.functions[addr][0] for addr in by_addr}
-    if not WIN32:
+    if not IDENTITY:
         # nom de l'hote : le jeu a ses memcpy, exit, sprintf... qui prennent des adresses DS ; sous leur vrai nom ils
         # remplaceraient ceux de libSystem dans le runtime et dans les appels que clang ajoute. GAME_FN de nitro.h.
         # Ce que le runtime remplace garde son nom.
@@ -344,19 +638,36 @@ def main():
     code_ptr = {frm for frm, (kind, to) in game.relocs.items() if kind == "load" and (to & ~1) in symbols}
     lifter = arm2c.Lifter(game.memory, symbols, None, code_ptr)
     lifter.debug_pc = a.instrument
+    lifter.hook_all = not a.no_hooks
+    lifter.insn_hooks = {addr: k for k, addr in enumerate(sorted({int(x, 16) & ~1 for x in a.insn_hooks.split(",") if x.strip()}))}
     lifter.sizes = {addr: game.functions[addr][1] for addr in by_addr}
     lifter.hooks = {int(addr, 16): fn for addr, fn in patches.get("hooks", {}).items()}
     lifter.exit_hooks = {int(addr, 16): fn for addr, fn in patches.get("exit_hooks", {}).items()}
-    lifter.gates = {int(addr, 16): fn for addr, fn in patches.get("gates", {}).items()}
+    lifter.gates = {int(addr, 16): fn for addr, fn in patches.get("gates", {}).items() if ":" not in addr}
+    # "ovNNN:0xADDR" : porte de cet overlay seulement (une adresse ou un autre overlay a aussi une fonction, DS Protect)
+    lifter.ov_gates = {}
+    for key, fn in patches.get("gates", {}).items():
+        if ":" in key:
+            ov, addr = key.split(":")
+            lifter.ov_gates.setdefault(int(ov[2:]), {})[int(addr, 16)] = fn
     if "eh_end_catch" in patches:
         lifter.eh_end_catch = int(patches["eh_end_catch"], 16)
-    # plusieurs passes : les fonctions qui renvoient des drapeaux se decouvrent chez leurs appelants
-    for _ in range(4):
+    # assembleur ecrit a la main qui se passe des registres d'une fonction a l'autre : [[debut, fin], ...]
+    lifter.shared_ranges = [(int(lo, 16), int(hi, 16)) for lo, hi in patches.get("shared_regs", [])]
+    lifter.arm_stack = bool(patches.get("arm_stack")) and lifter.eh_end_catch is None
+    lifter.armcc_thumb = bool(patches.get("armcc_thumb"))
+    lifter.mwcc_thumb_switch = bool(patches.get("mwcc_thumb_switch"))
+    plan = overlay_plan(game) if multi else None
+    protos = set()
+    if multi:
+        bodies, done = lift_multi(lifter, game, names, to_lift, plan)
+    else:
+      # plusieurs passes : les fonctions qui renvoient des drapeaux se decouvrent chez leurs appelants
+      for _ in range(4):
         before = len(lifter.flag_funcs) + len(lifter.gosub_funcs)
         lifter.unhandled = []
         done = set()
         queue = [(f, names[f], game.functions[f][2]) for f in to_lift]
-        protos = set()
         bodies = []
         while queue:
             addr, name, thumb = queue.pop()
@@ -371,31 +682,71 @@ def main():
             break
     print("fonctions a retour par drapeaux :", " ".join(sorted(lifter.flag_funcs))[:600])
     # les pointeurs de code sont des adresses DS (nds_call_target) : seuls les appels directs nomment une fonction
-    for n in set(re.findall(r"CALLF\((\w+)\)", "\n".join(bodies))):
+    for n in set(re.findall(r"CALL[FX]\((\w+)\)", "\n".join(bodies))):
         if not n.startswith("nds_"):
             protos.add(n)
-    lift_c = ("#define NDS_EH 1\n" if lifter.eh_end_catch is not None else "") + arm2c.PRELUDE + "\n".join("extern u64 %s();" % p for p in sorted(protos)) + "\n\n" + "\n".join(bodies)
-    lift_path = out / "lift" / "lifted.c"
-    if not lift_path.exists() or lift_path.read_text() != lift_c:
-        lift_path.write_text(lift_c)
+    lift_c = ("#define NDS_EH 1\n" if lifter.eh_end_catch is not None else "") + arm2c.PRELUDE + "\n".join("extern u64 %s();" % p for p in sorted(protos)) + "\n\n" + "\n".join(bodies) + "\n" + lifter.hook_table()
+    if lifter.arm_stack:
+        lift_c = lift_c.replace(arm2c.PRELUDE, arm2c.PRELUDE + arm2c.ARM_STACK_PRELUDE, 1)
+    if lifter.shared_ranges:
+        lift_c = lift_c.replace(arm2c.PRELUDE, arm2c.PRELUDE + arm2c.xr_shared_macro(lifter.shared_ranges) + arm2c.XR_PRELUDE, 1)
+    if multi:
+        lift_c += ovsel_code(game, plan, set(patches.get("overlay_fallback", [])))
+    parts = int(patches.get("lift_parts", 1))
+    if parts > 1:
+        # "lift_parts" (patches.json) : un gros jeu en plusieurs fichiers, compiles en parallele avec bien moins de memoire
+        # (Heroes of Mana : 27 Mo de C, plus de 15 Go pour gcc 64 bits d'un seul bloc). Ce qui est partage entre les
+        # fonctions (drapeaux F_*, nds_xr) est defini dans le premier morceau et declare extern dans les autres.
+        head_len = len(lift_c) - len("\n".join(bodies) + "\n" + lifter.hook_table()) - (len(ovsel_code(game, plan, set(patches.get("overlay_fallback", [])))) if multi else 0)
+        head, tail = lift_c[:head_len], lift_c[head_len + len("\n".join(bodies)):]
+        flags_def = "static u32 F_N, F_Z, F_C, F_V;"
+        size = sum(len(b) for b in bodies) // parts + 1
+        chunks, cur, cur_len = [], [], 0
+        for b in bodies:
+            cur.append(b)
+            cur_len += len(b)
+            if cur_len >= size and len(chunks) < parts - 1:
+                chunks.append(cur)
+                cur, cur_len = [], 0
+        chunks.append(cur)
+        texts = []
+        for k, chunk in enumerate(chunks):
+            h = head.replace(flags_def, "u32 F_N, F_Z, F_C, F_V;" if k == 0 else "extern u32 F_N, F_Z, F_C, F_V;", 1)
+            if k:
+                h = h.replace("u32 nds_xr[14], nds_xr_in;", "extern u32 nds_xr[14], nds_xr_in;", 1)
+            texts.append(h + "\n".join(chunk) + (tail if k == len(chunks) - 1 else "\n"))
+        lift_paths = [out / "lift" / ("lifted_%d.c" % k) for k in range(len(texts))]
+    else:
+        texts, lift_paths = [lift_c], [out / "lift" / "lifted.c"]
+    for path, text in zip(lift_paths, texts):
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
     print("fonctions traduites depuis l'ARM :", len(done), " instructions non gerees :", len(lifter.unhandled))
     (out / "unhandled.txt").write_text("\n".join(lifter.unhandled))
     # un seul gros fichier serait lent et fragile : gcc -O1 tient bien 2 Mo de C simple
-    lobj = out / "obj" / "lifted.o"
-    if not lobj.exists() or lobj.stat().st_mtime < lift_path.stat().st_mtime:
-        p = run([*CC, *LIFT_FLAGS, "-c", lift_path, "-o", lobj])
+    lobjs = [out / "obj" / (path.stem + ".o") for path in lift_paths]
+    todo = [(path, obj) for path, obj in zip(lift_paths, lobjs) if not obj.exists() or obj.stat().st_mtime < path.stat().st_mtime]
+    # morceaux ("lift_parts") : un par coeur, le launcher ne passe pas -j
+    jobs = max(a.j, min(os.cpu_count() or 4, len(todo))) if len(lift_paths) > 1 else a.j
+    with ThreadPoolExecutor(max(1, min(jobs, len(todo) or 1))) as e:
+        results = list(e.map(lambda po: (po[0], run([*CC, *LIFT_FLAGS, "-c", po[0], "-o", po[1]])), todo))
+    for path, p in results:
         if p.returncode:
             print(p.stderr[:5000])
-            sys.exit("lifted.c : erreur")
+            sys.exit("%s : erreur" % path.name)
 
     # 4. tables : adresse ARM -> fonction de l'hote (nds_call_target), entree, build_info.
     # La memoire DS garde les pointeurs de fonctions du jeu tels quels (adresses ARM), rien n'y est corrige.
     game_objs = [obj_for(out, s) for s in good]
-    defs = nm_defined(game_objs + [lobj], a.j)
-    defined = {s[1:]: t for syms in defs.values() for t, s in syms}
+    defs = nm_defined(game_objs + lobjs, a.j)
+    defined = {s[UNDERSCORE:]: t for syms in defs.values() for t, s in syms}
     defined.update({s: "T" for s in rt_defs})
     fn_names = {n for n in names.values() if n in defined}
-    table = sorted((addr, n) for addr, n in list(names.items()) + [(k, v) for k, v in lifter.new_subs.items()] if n in defined or n in lifter.new_subs.values())
+    ov_entries = list(plan[3].items()) if multi else []  # adresse d'overlay -> sa fonction, ou son aiguillage (ovsel_)
+    # "stubs" : {adresse: fonction du runtime} code que le jeu ecrit lui-meme en memoire puis appelle (microcode du crt0 du
+    # TwlSDK copie en ITCM pour l'accord avec l'ARM7) : rien a traduire, le runtime donne la fonction
+    stubs = [(int(k, 16), v) for k, v in patches.get("stubs", {}).items()]
+    table = sorted((addr, n) for addr, n in list(names.items()) + ov_entries + stubs + [(k, v) for k, v in lifter.new_subs.items()] if n in defined or n in lifter.new_subs.values())
     gen = ["typedef unsigned int u32;"]
     for _, n in table:
         gen.append("extern char %s[];" % n)
@@ -409,10 +760,22 @@ def main():
     # des fonctions du jeu que le runtime appelle : leur vrai nom seulement pour le jeu qui les decrit
     open_screen = patches.get("functions", {}).get("nds_open_screen")
     if open_screen:
-        open_screen = open_screen if WIN32 else HOST_PREFIX + open_screen
+        open_screen = open_screen if IDENTITY else HOST_PREFIX + open_screen
         gen.append("extern char %s[]; void *const nds_open_screen = %s;" % (open_screen, open_screen))
     else:
         gen.append("void *const nds_open_screen = 0;")
+    # api->runtime(nom) des mods : fonctions et variables globales du runtime, sans promesse de stabilite
+    rt_names = sorted({s[UNDERSCORE:] for syms in rt_syms.values() for t, s in syms if t in "TDBR"} - {"main"})
+    rt_names = [n for n in rt_names if re.fullmatch(r"[A-Za-z_]\w*", n)]
+    gen += ["extern char %s[];" % n for n in rt_names]
+    gen.append("const struct { const char *name; void *p; } nds_runtime_syms[] = {")
+    gen += ['  {"%s", %s},' % (n, n) for n in rt_names]
+    gen.append("}; const unsigned nds_runtime_sym_count = %d;" % len(rt_names))
+    # version du runtime pour le multi (net.c compare les deux joueurs) : empreinte des sources du runtime et du traducteur
+    version = hashlib.sha1()
+    for src in sorted(RUNTIME.glob("*.[ch]")) + [HERE / "arm2c.py", HERE / "native_build.py"]:
+        version.update(src.name.encode() + src.read_bytes().replace(b"\r\n", b"\n"))
+    gen.append('const char nds_runtime_version[] = "%s";' % version.hexdigest()[:12])
     gen_path = out / "lift" / "tables.c"
     gen_path.write_text("\n".join(gen) + "\n")
     gobj = out / "obj" / "tables.o"
@@ -425,15 +788,15 @@ def main():
     data_defs = {}
     for o, syms in defs.items():
         for t, s in syms:
-            if t in "DBRC" and s[1:] in game.data:
+            if t in "DBRC" and s[UNDERSCORE:] in game.data:
                 data_defs.setdefault(o, []).append(s)
-    if data_defs and not WIN32:
+    if data_defs and not IDENTITY:
         sys.exit("donnees definies hors du runtime : " + " ".join(s for v in data_defs.values() for s in v)[:600])
     for o, syms in data_defs.items():
         run(["objcopy", *sum((["-W", s] for s in syms), []), o])
     print("donnees definies par le C et rendues faibles :", sum(len(v) for v in data_defs.values()))
     data = [(n, addr) for n, addr in sorted(game.data.items()) if n not in rt_defs]
-    if WIN32:
+    if IDENTITY:
         abs_lines = []
         for n, addr in data:
             abs_lines += [".globl _%s" % n, ".set _%s, 0x%08x" % (n, addr)]
@@ -455,17 +818,27 @@ def main():
 
     # 6. edition de liens, avec bouchons pour les symboles introuvables
     if WIN32:
-        k32 = out / "libkernel32.a"
-        run(["dlltool", "-m", "i386", "--as-flags=--32", "-k", "-d", RUNTIME / "kernel32.def", "-l", k32])
-        w32 = out / "libwinmm.a"
-        run(["dlltool", "-m", "i386", "--as-flags=--32", "-k", "-d", RUNTIME / "winmm.def", "-l", w32])
-        ws2 = out / "libws2_32.a"
-        run(["dlltool", "-m", "i386", "--as-flags=--32", "-k", "-d", RUNTIME / "ws2_32.def", "-l", ws2])
+        libs = []
+        for dll in ("kernel32", "winmm", "ws2_32"):
+            lib = out / ("lib%s.a" % dll)
+            if IDENTITY:
+                run(["dlltool", "-m", "i386", "--as-flags=--32", "-k", "-d", RUNTIME / (dll + ".def"), "-l", lib])
+            else:
+                # x64 : pas de decoration @n des noms
+                plain = out / (dll + ".def")
+                plain.write_text(re.sub(r"@\d+$", "", (RUNTIME / (dll + ".def")).read_text(), flags=re.M))
+                run(["dlltool", "-m", "i386:x86-64", "-d", plain, "-l", lib])
+            libs.append(lib)
+        k32, w32, ws2 = libs
     exe = out / (code + EXE)
-    objs = rt_objs + game_objs + [lobj, gobj, aobj]
+    objs = rt_objs + game_objs + lobjs + [gobj, aobj]
     rsp = out / "link.rsp"
     def link(extra):
         rsp.write_text("\n".join('"%s"' % str(o).replace("\\", "/") for o in objs + extra))
+        if WIN32 and not IDENTITY:
+            return run(["ld", "-m", "i386pep", "-e", "nds_start", "--stack", "0x40000",
+                        "--subsystem", "console", "--disable-dynamicbase", "--disable-reloc-section",
+                        "@" + str(rsp), k32, w32, ws2, "-o", exe])
         if WIN32:
             return run(["ld", "-m", "i386pe", "-e", "_nds_start", "--stack", "0x40000","--image-base", "0x10000000",
                         "--subsystem", "console", "--disable-dynamicbase", "--disable-reloc-section",

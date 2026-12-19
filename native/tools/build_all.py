@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_build  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parent
 INSTALL = NATIVE.parent / "target" / "release" / "native"
@@ -33,30 +36,29 @@ def rom_index(rom_dir):
     return roms
 
 
-def try_game(project, roms, secs, seen):
-    cfg = next(iter(sorted(project.glob("config/*/arm9/config.yaml"))), None)
-    if cfg is None:
+def try_game(project, roms, secs, seen, jobs=2):
+    vc = native_build.project_code(project)
+    if vc is None:
         return None
-    version = cfg.parts[-3]
-    header = project / "extract" / version / "header.yaml"
-    if not header.exists():
-        return None
-    code = re.search(r"gamecode: (\w+)", header.read_text(errors="replace")).group(1)
+    version, code = vc
+    cfg = project / "config" / version / "arm9" / "config.yaml"
     if code in seen:  # copies de travail d'un meme jeu : le premier projet suffit
         return None
     seen.add(code)
     overlays = len(list((cfg.parent / "overlays").glob("*"))) if (cfg.parent / "overlays").exists() else 0
     row = {"game": project.name, "code": code, "overlays": overlays, "build": "", "run": ""}
-    b = subprocess.run([sys.executable, str(HERE / "native_build.py"), str(project), "-j", "2"], capture_output=True, text=True, errors="replace", creationflags=IDLE)
+    b = subprocess.run([sys.executable, str(HERE / "native_build.py"), str(project), "-j", str(jobs)], capture_output=True, text=True, errors="replace", creationflags=IDLE)
     exe = NATIVE / "build" / code / (code + ".exe")
     if b.returncode or not exe.exists():
         last = [l for l in (b.stdout + b.stderr).splitlines() if l.strip()][-1:] or ["?"]
         row["build"] = "echec : " + last[0][:90]
+        (NATIVE / "build" / code).mkdir(parents=True, exist_ok=True)
+        (NATIVE / "build" / code / "build_all.log").write_text(b.stdout + b.stderr, encoding="utf8")  # pour comprendre l'echec
         return row
     row["build"] = "ok"
     INSTALL.mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe, INSTALL / exe.name)
-    rom = next(iter(sorted(project.glob("*.nds"))), None) or roms.get(code)
+    rom = native_build.project_rom(project, roms)
     if rom is None:
         row["run"] = "pas de rom"
     else:
@@ -80,6 +82,17 @@ def try_game(project, roms, secs, seen):
     return row
 
 
+def read_rows():
+    """Les lignes deja dans GAMES.md : un releve partiel (--only) ne remplace que les siennes."""
+    rows = []
+    path = NATIVE / "GAMES.md"
+    for line in (path.read_text(encoding="utf8").splitlines() if path.exists() else []):
+        c = [x.strip() for x in line.split("|")]
+        if len(c) > 6 and len(c[2]) == 4 and c[2] != "Code":
+            rows.append({"game": c[1], "code": c[2], "overlays": int(c[3]) if c[3].isdigit() else 0, "build": c[4], "run": c[5]})
+    return rows
+
+
 def write(rows):
     out = ["# Jeux natifs : ce que donne chaque jeu", "",
            "Relevé automatique de `native/tools/build_all.py`, sans aucune touche pressée : un essai court ne dit pas qu'un jeu est jouable.",
@@ -92,21 +105,26 @@ def write(rows):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # console japonaise (cp932) : un « é » arretait le releve
     ap = argparse.ArgumentParser()
     ap.add_argument("projects")
     ap.add_argument("roms")
     ap.add_argument("--secs", type=int, default=20)
-    ap.add_argument("--only", default="")
+    ap.add_argument("--only", default="", help="noms de projets ou codes de jeux, separes par des virgules ; les autres lignes de GAMES.md restent")
+    ap.add_argument("-j", "--jobs", type=int, default=2)
     a = ap.parse_args()
     only = set(filter(None, a.only.split(",")))
     roms = rom_index(a.roms)
     rows = []
     seen = set()
-    for project in sorted(Path(a.projects).iterdir()):
-        if not project.is_dir() or (only and project.name not in only):
+    for project in native_build.project_dirs(a.projects):
+        code = (native_build.project_code(project) or ("", ""))[1]
+        if only and project.name not in only and code not in only:
             continue
+        if only and not rows:
+            rows = [r for r in read_rows() if r["code"] not in only and r["game"] not in only]
         try:
-            row = try_game(project, roms, a.secs, seen)
+            row = try_game(project, roms, a.secs, seen, a.jobs)
         except Exception as e:  # un jeu qui casse l'outil ne doit pas arreter les autres
             row = {"game": project.name, "code": "?", "overlays": 0, "build": "outil : %s" % str(e)[:80], "run": ""}
         if row:

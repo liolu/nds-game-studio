@@ -4527,7 +4527,7 @@ dependencies = [
 
 [[package]]
 name = "nds-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bevy",
  "dirs",
@@ -4539,6 +4539,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "toml 1.1.8+spec-1.1.0",
  "ureq",
@@ -4549,7 +4550,7 @@ dependencies = [
 
 [[package]]
 name = "nds-game-studio"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bevy",
  "nds-engine",
@@ -4558,7 +4559,7 @@ dependencies = [
 
 [[package]]
 name = "nds-game-studio-app"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "nds-game-studio-installer"
@@ -4603,7 +4604,7 @@ dependencies = [
 
 [[package]]
 name = "nds-mod-tools"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cgmath",
  "encoding_rs",
@@ -4616,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "nds-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "igd-next",
  "serde",
@@ -4625,25 +4626,26 @@ dependencies = [
 
 [[package]]
 name = "nds-nitro"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cgmath",
  "image",
  "log",
+ "miniz_oxide 0.8.9",
  "symphonia-bundle-mp3",
  "symphonia-core",
 ]
 
 [[package]]
 name = "nds-video"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "ndsgs-common"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "serde",
@@ -5986,6 +5988,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest",
 ]
 
 [[package]]

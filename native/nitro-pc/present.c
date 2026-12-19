@@ -12,8 +12,11 @@ static volatile int touch_down, touch_x, touch_y;
 static void script_step(void);
 static void peek_step(void);
 static void look_step(void);
+static void hid_step(void);
 static u8 *shm;
 static volatile int cfg_scale = 1, cfg_width = 256;
+static void header_init(void);
+static int lang_fr;
 
 void present_init(void) {
     const char *v;
@@ -22,12 +25,21 @@ void present_init(void) {
     if (nds_arg("--frames", &v) && v) { while (*v) max_frames = max_frames * 10 + *v++ - '0'; }
     if (nds_arg("--dumpfrom", &v) && v) { while (*v) dump_from = dump_from * 10 + *v++ - '0'; }
     nds_arg("--keys", &key_script);
+    /* --keys @fichier : le script vient d'un fichier (la ligne de commande est coupee a 2047 caracteres sans nds_long_args) */
+    if (key_script && key_script[0] == '@') {
+        static char keys_buf[1 << 20];
+        u32 n = os_file_read(key_script + 1, keys_buf, sizeof keys_buf - 1);
+        keys_buf[n] = 0;
+        key_script = keys_buf;
+    }
     if (nds_arg("--scale", &v) && v) { cfg_scale = 0; while (*v) cfg_scale = cfg_scale * 10 + *v++ - '0'; }
     if (nds_arg("--dswidth", &v) && v) { cfg_width = 0; while (*v) cfg_width = cfg_width * 10 + *v++ - '0'; }
     if (nds_arg("--shm", &v) && v) {
         shm = os_shm_open(v);
         if (!shm) nds_fatal("memoire d'images introuvable : %s", v);
     }
+    if (nds_arg("--lang", &v) && v) lang_fr = v[0] == 'f';
+    header_init();
     pipe_mode = nds_arg("--pipe", 0);
     if (pipe_mode) os_thread_start(input_thread, 0, 0x10000);
 }
@@ -36,7 +48,14 @@ void present_init(void) {
 #define MAX_W 2688
 #define MAX_H 1152
 #define SHM_HEADER 4096
-typedef struct { volatile u32 seq, width, height, front; } ShmHeader;
+/* En-tete de la memoire partagee (native_game.rs) : le module y ecrit ses images, et ce qu'il demande au launcher.
+ * protocol 2 : le launcher envoie alors le paquet de 64 octets (input_thread). flags : bit 0 = retenir le curseur,
+ * bit 1 = vitesse et volume lus (mots 14 et 15 du paquet).
+ * notice_seq change a chaque message ; le texte (UTF-8, termine par 0) est a NOTICE_AT. */
+typedef struct { volatile u32 seq, width, height, front, protocol, flags, notice_seq, notice_ms; } ShmHeader;
+#define PROTOCOL 2
+#define NOTICE_AT 64
+#define NOTICE_MAX 960
 static u32 *local_frames;
 static int back_set;
 static volatile u32 flips;
@@ -97,6 +116,7 @@ static void write_bmp(u32 frame, const u32 *top, const u32 *bottom, int w, int h
 /* Fin d'une image dans le fil de rendu : les lignes vont d'un seul tenant dans le jeu d'images, et le launcher lit le jeu termine */
 void present_flip(int w, int h, u32 frame) {
     static u32 last_dump = 0xFFFFFFFFu;
+    if (nds_cb.present) nds_mods_present(frame_ptr(back_set, 0), frame_ptr(back_set, 1), w, h, MAX_W);
     if (dump_dir && frame >= dump_from && frame / every != last_dump) {
         last_dump = frame / every;
         write_bmp(frame, frame_ptr(back_set, 0), frame_ptr(back_set, 1), w, h);
@@ -119,16 +139,22 @@ void present_frame(void) {
     script_step();
     peek_step();
     look_step();
+    hid_step();
     /* boutons X/Y : actifs a 0 ; bit 15 a 0 = couvercle ouvert */
     {
         u32 xy = 0x2C00; /* X = bit 10, Y = bit 11, debogage = bit 13 : relaches a 1, comme KEYINPUT */
-        u32 for_game = present_free_camera() ? 0 : keys_now; /* la camera libre garde les touches */
+        u32 for_game = nds_mods_input_taken ? 0 : keys_now; /* un mod qui prend les touches les garde */
         if (for_game & (1 << 10)) xy &= ~(1u << 10);
         if (for_game & (1 << 11)) xy &= ~(1u << 11);
         REG16(0x027FFFA8u) = (u16)xy;
         /* dernier releve du stylet pour le SDK : x 12 bits, y 12 bits, touche */
         REG16(0x027FFFAAu) = (u16)((touch_x & 0xFFF) | ((touch_y & 0xF) << 12));
-        REG16(0x027FFFACu) = (u16)(((touch_y >> 4) & 0xFF) | (touch_down ? 0x100 : 0));
+        /* nds_tp_validity : stylet leve = echantillon invalide en x et y (bits 9-10 = 3), comme l'ARM7 ; des jeux
+         * (Advance Wars: Days of Ruin, Pokemon Diamant) ne lisent que la validite pour savoir si le stylet est pose */
+        extern const u32 nds_tp_validity;
+        REG16(0x027FFFACu) = (u16)(((touch_y >> 4) & 0xFF) | (touch_down ? 0x100 : (nds_tp_validity ? 0x600 : 0)));
+        extern const u32 nds_twl_shared; /* TwlSDK : meme zone a 0x02FFF000 (io_init) */
+        if (nds_twl_shared) nds_copy(DS(0x02FFFFA8u), DS(0x027FFFA8u), 6);
     }
     static int trace_on = -1;
     if (trace_on < 0) trace_on = nds_arg("--trace", 0);
@@ -164,19 +190,70 @@ void present_frame(void) {
     }
 }
 
-/* commandes : le launcher envoie 16 octets a chaque changement (touches et camera libre, stylet, definition, cumul des mouvements de la souris) */
+/* commandes du launcher, a chaque changement. Paquet 1 (16 octets, launchers d'avant le protocole 2) : touches du DS,
+ * stylet, definition, cumul de la souris. Paquet 2 (64 octets, commence par 0x8002, que les touches du paquet 1 n'atteignent
+ * jamais) : la meme chose, puis boutons et molette de la souris, etat de la fenetre et clavier entier (codes HID). */
 static volatile u32 keys_now;
 static volatile int touch_down, touch_x, touch_y;
 static volatile int mouse_x, mouse_y;
+static volatile u32 mouse_buttons, window_flags, keyboard[8];
+static volatile int wheel;
+
+void present_notice(const char *text, u32 ms) {
+    if (!shm) { nds_log("message : %s", text); return; }
+    ShmHeader *h = (ShmHeader *)shm;
+    u8 *at = shm + NOTICE_AT;
+    u32 n = 0;
+    while (text[n] && n < NOTICE_MAX - 1) { at[n] = (u8)text[n]; n++; }
+    at[n] = 0;
+    h->notice_ms = ms;
+    __sync_synchronize();
+    h->notice_seq++;
+}
+
+static void header_init(void) {
+    if (shm) { ((ShmHeader *)shm)->protocol = PROTOCOL; ((ShmHeader *)shm)->flags = 2u; }
+}
+
+/* le curseur retenu : un mod le demande (api->capture_mouse), par exemple pour diriger une camera a la souris */
+static void header_flags(void) {
+    /* bit 1 : ce runtime lit la vitesse et le volume du paquet */
+    if (shm) ((ShmHeader *)shm)->flags = (nds_mods_mouse_captured ? 1u : 0u) | 2u;
+}
+
+static void read_all(void *buf, u32 size) {
+    u32 have = 0;
+    while (have < size) {
+        u32 got = os_stdin_read((u8 *)buf + have, size - have);
+        if (!got) os_exit(0); /* launcher ferme */
+        have += got;
+    }
+}
 
 static void input_thread(void *arg) {
-    u16 packet[8];
+    u16 packet[32];
     for (;;) {
-        u32 have = 0;
-        while (have < sizeof packet) {
-            u32 got = os_stdin_read((u8 *)packet + have, sizeof packet - have);
-            if (!got) os_exit(0); /* launcher ferme */
-            have += got;
+        read_all(packet, 16);
+        if (packet[0] == 0x8002) {
+            /* mots de 16 bits : 0 = 0x8002, 1 touches, 2-4 stylet, 5 largeur, 6 echelle, 7-8 cumul de la souris,
+             * 9 fenetre (bit 0 curseur retenu, bit 1 active), 10-11 boutons, 12-13 molette, 16-31 clavier (256 bits) */
+            read_all(packet + 8, 48);
+            nds_copy((void *)keyboard, packet + 16, 32);
+            keys_now = packet[1] & 0xFFF;
+            touch_down = packet[2];
+            touch_x = packet[3];
+            touch_y = packet[4];
+            cfg_width = packet[5];
+            cfg_scale = packet[6];
+            mouse_x = (s16)packet[7];
+            mouse_y = (s16)packet[8];
+            window_flags = packet[9];
+            /* 14 vitesse en pour cent, 15 volume + 1 ; 0 = pas envoye (launcher d'avant) */
+            if (packet[14]) io_set_speed(packet[14]);
+            if (packet[15]) snd_set_volume(packet[15] - 1u);
+            mouse_buttons = packet[10] | (u32)packet[11] << 16;
+            wheel = (s32)(packet[12] | (u32)packet[13] << 16);
+            continue;
         }
         keys_now = packet[0];
         touch_down = packet[1];
@@ -199,7 +276,7 @@ static void script_step(void) {
         if (frame > nds_frame) return;
         if (*p == ':') p++;
         while (*p >= '0' && *p <= '9') mask = mask * 10 + *p++ - '0';
-        keys_now = mask;
+        keys_now = mask & 0xFFF;
         if (*p == '/') { /* image:masque/x/y : stylet */
             int x = 0, y = 0;
             p++;
@@ -214,6 +291,28 @@ static void script_step(void) {
         }
         if (*p == ',') p++;
         key_script = p;
+    }
+}
+
+/* essais : --hid "image:code,..." tient une touche du clavier (code HID, NDS_KEY_* de sdk/nds_mod.h), 0 = toutes relachees ;
+ * pour les mods qui lisent le clavier (api->input) */
+static void hid_step(void) {
+    static const char *hids;
+    static int ready;
+    if (!ready) {
+        ready = 1;
+        nds_arg("--hid", &hids);
+    }
+    while (hids && *hids) {
+        const char *p = hids;
+        u32 frame = 0, code = 0;
+        while (*p >= '0' && *p <= '9') frame = frame * 10 + *p++ - '0';
+        if (frame > nds_frame) break;
+        if (*p == ':') p++;
+        while (*p >= '0' && *p <= '9') code = code * 10 + *p++ - '0';
+        for (int i = 0; i < 8; i++) keyboard[i] = 0;
+        if (code && code < 256) keyboard[code >> 5] = 1u << (code & 31);
+        hids = *p == ',' ? p + 1 : p;
     }
 }
 
@@ -261,6 +360,12 @@ static void peek_step(void) {
         nds_arg("--peek", &peeks);
         nds_arg("--poke", &pokes);
     }
+#ifdef NDS_INSTRUMENT
+    { /* --ringat image : derniers appels a cette image (versions instrumentees) */
+      static const char *ringat; static int ring_ready;
+      if (!ring_ready) { ring_ready = 1; nds_arg("--ringat", &ringat); }
+      if (ringat) { const char *p = ringat; if (script_number(&p, 0) == nds_frame) nds_fatal("--ringat image %u", nds_frame); } }
+#endif
     while (pokes && *pokes) {
         const char *p = pokes;
         u32 frame = script_number(&p, 0);
@@ -283,12 +388,22 @@ static void peek_step(void) {
     }
 }
 
-/* Touches vues par le jeu. Bits du launcher au-dela des 12 du DS : 12 = camera libre, 13 = scene gelee ; le jeu ne recoit alors plus rien. */
-u32 present_keys(void) { return present_free_camera() ? 0 : keys_now & 0x3FF; }
+/* Touches vues par le jeu : rien si un mod les prend (api->take_input) */
+u32 present_keys(void) { return nds_mods_input_taken ? 0 : keys_now & 0x3FF; }
 
 u32 present_pad(void) { return keys_now & 0xFFF; }
 
-u32 present_free_camera(void) { return keys_now >> 12 & 3; }
+void present_input_extra(u32 *buttons, int *wheel_out, u32 *keys) {
+    *buttons = mouse_buttons;
+    *wheel_out = wheel;
+    for (int i = 0; i < 8; i++) keys[i] = keyboard[i];
+}
+
+const char *present_language(void) { return lang_fr ? "fr" : "en"; }
+
+u32 present_window_flags(void) { return window_flags; }
+
+void present_flags_changed(void) { header_flags(); }
 
 void present_mouse(int *x, int *y) {
     *x = mouse_x;

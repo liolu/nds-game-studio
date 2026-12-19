@@ -18,14 +18,14 @@ uptr nds_mem; /* base de la fenetre DS, fixee par nds_start */
 extern void *const nds_entry_fn;
 
 /* ------------------------------------------------------------------ petites fonctions sans libc */
-#if defined(__i386__)
+#if defined(__i386__) || defined(_WIN32)
 void nds_copy(void *dst, const void *src, u32 n) {
     __asm__ volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
 }
 void nds_zero(void *dst, u32 n) {
     __asm__ volatile("rep stosb" : "+D"(dst), "+c"(n) : "a"(0) : "memory");
 }
-#else /* 64 bits : libSystem fournit memcpy/memset */
+#else /* Mac : libSystem fournit memcpy/memset */
 void nds_copy(void *dst, const void *src, u32 n) { __builtin_memcpy(dst, src, n); }
 void nds_zero(void *dst, u32 n) { __builtin_memset(dst, 0, n); }
 #endif
@@ -62,15 +62,31 @@ static void vlog(const char *fmt, va_list ap) {
 
 void nds_log(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vlog(fmt, ap); va_end(ap); }
 
+void nds_vlog(const char *fmt, va_list ap) { vlog(fmt, ap); }
+
 void nds_fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vlog(fmt, ap);
     va_end(ap);
+#ifdef NDS_INSTRUMENT
+    { extern u32 nds_ring[4096], nds_ring_pos; extern u32 nds_pc; nds_log("arm=%x, derniers appels :", nds_pc);
+      extern u32 nds_ring_c[4096]; for (int i = 0; i < 4096; i++) nds_log("  appel %8x de %8x", nds_ring[(nds_ring_pos + i) & 4095], nds_ring_c[(nds_ring_pos + i) & 4095]); }
+#endif
+    nds_mods_crash_note();
     os_exit(3);
 }
 
-void nds_unhandled(const char *f, u32 pc) { nds_fatal("instruction non traduite %s @%x", f, pc); }
+void nds_unhandled(const char *f, u32 pc) {
+    /* aiguillage d'overlays sans candidat (native_build.OV_PICK) : la memoire a cette adresse dit quel overlay est vraiment
+     * charge (a comparer aux images des overlays), et l'adresse ARM d'ou vient l'appel */
+    if (pc >= 0x02000000u && pc < 0x03000000u && f[0] == 'a' && f[1] == 'u' && f[2] == 'c') {
+        extern u32 nds_pc, nds_lr;
+        const u32 *w = (const u32 *)DS(pc & ~3u);
+        nds_log("overlay introuvable a %x : memoire %08x %08x %08x %08x %08x %08x %08x %08x, arm=%x lr=%x", pc, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], nds_pc, nds_lr);
+    }
+    nds_fatal("instruction non traduite %s @%x", f, pc);
+}
 void nds_missing(const char *name) { nds_fatal("fonction absente : %s", name); }
 
 /* ------------------------------------------------------------------ arguments */
@@ -98,10 +114,10 @@ int nds_arg(const char *name, const char **value) {
 u32 nds_watch = 1;
 void nds_watch_hit(u32 a, u32 v) {
     static u32 hits;
-    if (hits++ < 12) nds_log("ecriture %x = %x par arm=%x, r0=%x r1=%x r2=%x r3=%x image %u", a, v, nds_pc, nds_r[0], nds_r[1], nds_r[2], nds_r[3], nds_frame);
+    if (v && hits++ < 40) nds_log("ecriture %x = %x par arm=%x, r0=%x r1=%x r2=%x r3=%x image %u", a, v, nds_pc, nds_r[0], nds_r[1], nds_r[2], nds_r[3], nds_frame);
 }
-u32 nds_ring[4096], nds_ring_pos;
-void __cyg_profile_func_enter(void *f, void *c) { nds_ring[nds_ring_pos++ & 4095] = (u32)(uptr)f; } /* 64 bits : 32 bits bas */
+u32 nds_ring[4096], nds_ring_c[4096], nds_ring_pos;
+void __cyg_profile_func_enter(void *f, void *c) { nds_ring_c[nds_ring_pos & 4095] = (u32)(uptr)c; nds_ring[nds_ring_pos++ & 4095] = (u32)(uptr)f; } /* 64 bits : 32 bits bas */
 void __cyg_profile_func_exit(void *f, void *c) {}
 #if !NDS_IDENTITY
 /* HOST2DS des versions instrumentees : un pointeur hors de la fenetre veut dire du code du jeu sur une pile etrangere */
@@ -322,6 +338,12 @@ typedef u64 (*Fn)();
 static u32 next_stack = 0x20000000u; /* adresse DS */
 static u8 *stack_alloc(u32 size) {
     u8 *p = os_mem_alloc(DS(next_stack), size);
+    /* une zone deja prise (pile d'un fil de l'hote, bibliotheque) : on essaie plus loin */
+    extern const u32 nds_stack_reuse;
+    for (int tries = 0; !p && nds_stack_reuse && tries < 512; tries++) {
+        next_stack += 0x100000u;
+        p = os_mem_alloc(DS(next_stack), size);
+    }
     if (!p) nds_fatal("pile impossible a %x", next_stack);
     next_stack += (size + 0xFFFF) & ~0xFFFFu;
     return p;
@@ -341,7 +363,9 @@ static void thread_tramp(u32 ctx) {
 void OS_InitContext(u32 ctx, u32 pc, u32 sp) {
     u32 *c = (u32 *)DS(ctx);
     enum { STACK = 1 << 20 };
-    nds_ctx_init(ctx, stack_alloc(STACK), STACK, thread_tramp, pc);
+    extern u8 *nds_ctx_reuse(u32 ctx, u32 size);
+    u8 *st = nds_ctx_reuse(ctx, STACK);
+    nds_ctx_init(ctx, st ? st : stack_alloc(STACK), STACK, thread_tramp, pc);
     nds_zero(c, 0x48);
     c[0] = 0x1F;
     c[14] = sp;
@@ -377,7 +401,7 @@ static int on_exception(OsFault *e) {
                 u32 *st = (u32 *)os_fault_reg(e, OS_REG_SP);
                 int k = 0;
                 for (int i = 0; i < 200 && k < 12; i++)
-                    if (st[i] >= 0x10000000u && st[i] < 0x11000000u) nds_trace_stack[k++] = st[i];
+                    if (st[i] >= 0x10000000u && st[i] < 0x14000000u) nds_trace_stack[k++] = st[i];
                 nds_trace_stack[k] = 0;
             }
             pending_page = page;
@@ -412,14 +436,15 @@ static int on_exception(OsFault *e) {
             nds_log("  pile du dernier contexte charge %x :", (u32)nds_last_load_sp);
             for (int i = 0; i < 400; i++) {
                 u32 v = ((u32 *)nds_last_load_sp)[i];
-                if (v >= 0x10000000u && v < 0x11000000u) nds_log("    %8x", v);
+                if (v >= 0x10000000u && v < 0x14000000u) nds_log("    %8x", v);
             }
             nds_log("  fin");
         }
         for (int i = 0; i < 40; i++) {
             u32 v = st[i];
-            if (v >= 0x10000000u && v < 0x11000000u) nds_log("    %x", v);
+            if (v >= 0x10000000u && v < 0x14000000u) nds_log("    %x", v);
         }
+        nds_mods_crash_note();
         os_exit(4);
     }
     if (e->kind == OS_FAULT_STEP && pending_page) {
@@ -434,6 +459,7 @@ static int on_exception(OsFault *e) {
         return OS_FAULT_RESUME;
     }
     nds_log("exception %x a %x", e->code, e->ip);
+    nds_mods_crash_note();
     os_exit(5);
     return OS_FAULT_PASS;
 }
@@ -514,7 +540,7 @@ static void prof_thread(void *arg) {
                 u32 *st = (u32 *)sp;
                 int shown = 0;
                 for (u32 i = 0; i < 200 && shown < 24; i++)
-                    if (st[i] >= 0x10000000u && st[i] < 0x11000000u) { nds_log("  pile %8x", st[i]); shown++; }
+                    if (st[i] >= 0x10000000u && st[i] < 0x14000000u) { nds_log("  pile %8x", st[i]); shown++; }
             }
             for (int k = 0; k < 14; k++) {
                 int best = -1;
@@ -535,6 +561,7 @@ static void run_game(void) {
 
 void nds_start(void) {
     parse_args();
+    nds_fixed_clock = nds_arg("--fixed-clock", 0);
     os_fault_install(on_exception);
 #if !NDS_IDENTITY
     nds_mem = (uptr)os_mem_window();
@@ -555,6 +582,7 @@ void nds_start(void) {
     arm7_init();
     io_init();
     present_init();
+    nds_mods_load(); /* apres present_init : langue et messages vers le launcher */
     {
         extern const int nds_has_c;
         if (nds_has_c) {
@@ -580,6 +608,9 @@ void nds_start(void) {
     /* grande pile, allouee apres la memoire DS pour ne pas la gener */
     enum { MAIN_STACK = 16 << 20 };
     u8 *stack = stack_alloc(MAIN_STACK);
-    nds_run_on_stack(stack + MAIN_STACK - 64, run_game);
+    os_set_stack_bounds((uptr)stack, (uptr)(stack + MAIN_STACK));
+    /* marge : une fonction traduite lit ses STACK_ARGS arguments, jusqu'a 32 mots ("stack_args") ; 64 octets par defaut */
+    extern const u32 nds_stack_margin;
+    nds_run_on_stack(stack + MAIN_STACK - (nds_stack_margin ? nds_stack_margin : 64), run_game);
     nds_fatal("le jeu s'est termine");
 }

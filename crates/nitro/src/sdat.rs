@@ -110,12 +110,13 @@ pub fn read_strm(file: &[u8]) -> Result<Sound> {
     let mut at = data_at;
     for b in 0..blocks {
         let size = if b + 1 == blocks { last_size } else { block_size };
+        // Les blocs sont alignés sur 4 octets, sauf parfois le dernier quand il ne reste pas la place
+        // (`GC_MINKA2.strm` de Harvest Moon DS : un seul bloc par voie, la deuxième finit à la fin du fichier)
+        let stride = if file.len().saturating_sub(at) >= size.next_multiple_of(4) * channels { size.next_multiple_of(4) } else { size };
         for out in voices.iter_mut() {
-            let Some(bytes) = file.get(at..at + size) else { break };
+            let Some(bytes) = file.get(at..(at + size).min(file.len())) else { break };
             out.extend(voice(bytes, kind));
-            at += size;
-            // Les blocs sont alignés sur 4 octets
-            at = at.next_multiple_of(4);
+            at += stride;
         }
     }
     let length = voices.iter().map(Vec::len).min().unwrap_or(0);

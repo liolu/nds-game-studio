@@ -91,6 +91,26 @@ static inline s32 SAT32(s64 v) { return v > 0x7FFFFFFFLL ? 0x7FFFFFFF : v < -0x8
     v = ((~(_a ^ _b) & (_a ^ res)) >> 31); n = res >> 31; z = res == 0; } while (0)
 #define SUBF(a, b, ci) ADDF((a), ~(u32)(b), (ci))
 #define NZ(x) (n = (u32)(x) >> 31, z = (u32)(x) == 0)
+/* accroches des mods (Lifter.hook_all) : la fonction du jeu f est une entree en assembleur qui saute a nds_hook_slot[k]
+ * si un mod l'a remplie, sinon a f__o, le corps traduit. Memes arguments, rien n'est recopie : un seul saut de plus. */
+#define HK_STR2(x) #x
+#define HK_STR(x) HK_STR2(x)
+#define HK_SYM(n) HK_STR(__USER_LABEL_PREFIX__) #n
+#if defined(__i386__)
+#define HOOK_ENTRY(f, k) __asm__(".text\\n.globl " HK_SYM(f) "\\n.p2align 4\\n" HK_SYM(f) ":\\n  movl " HK_SYM(nds_hook_slot) "+4*" #k ", %eax\\n  testl %eax, %eax\\n  jne 1f\\n  jmp " HK_SYM(f##__o) "\\n1:  jmp *%eax\\n")
+#elif defined(__x86_64__) && defined(_WIN32)
+#define HOOK_ENTRY(f, k) __asm__(".text\\n.globl " HK_SYM(f) "\\n.p2align 4\\n" HK_SYM(f) ":\\n  movq " HK_SYM(nds_hook_slot) "+8*" #k "(%rip), %rax\\n  testq %rax, %rax\\n  jne 1f\\n  jmp " HK_SYM(f##__o) "\\n1:  jmp *%rax\\n")
+#elif defined(__x86_64__)
+#define HOOK_ENTRY(f, k) __asm__(".text\\n.globl " HK_SYM(f) "\\n.p2align 4\\n" HK_SYM(f) ":\\n  movq " HK_SYM(nds_hook_slot) "+8*" #k "(%rip), %r11\\n  testq %r11, %r11\\n  jne 1f\\n  jmp " HK_SYM(f##__o) "\\n1:  jmp *%r11\\n")
+#elif defined(__aarch64__)
+#define HOOK_ENTRY(f, k) __asm__(".text\\n.globl " HK_SYM(f) "\\n.p2align 2\\n" HK_SYM(f) ":\\n  adrp x16, " HK_SYM(nds_hook_slot) "@PAGE\\n  add x16, x16, " HK_SYM(nds_hook_slot) "@PAGEOFF\\n  mov x17, #" #k "\\n  ldr x16, [x16, x17, lsl #3]\\n  cbnz x16, 1f\\n  b " HK_SYM(f##__o) "\\n1:  br x16\\n")
+#endif
+/* accroches a une instruction (Lifter.insn_hooks) : registres dans nds_regs, rendus au code apres les rappels des mods */
+extern void *nds_insn_slot[]; void nds_insn_run(u32 k, u32 *regs);
+#define NDS_INSN(k, at) do { if (nds_insn_slot[k]) { u32 _g[17] = {r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, sp, lr, at, \
+    (n << 31) | (z << 30) | (c << 29) | (v << 28)}; nds_insn_run(k, _g); r0 = _g[0]; r1 = _g[1]; r2 = _g[2]; r3 = _g[3]; \
+    r4 = _g[4]; r5 = _g[5]; r6 = _g[6]; r7 = _g[7]; r8 = _g[8]; r9 = _g[9]; r10 = _g[10]; r11 = _g[11]; r12 = _g[12]; sp = _g[13]; \
+    lr = _g[14]; n = _g[16] >> 31; z = _g[16] >> 30 & 1; c = _g[16] >> 29 & 1; v = _g[16] >> 28 & 1; } } while (0)
 #ifdef NDS_EH
 /* exceptions C++ (arm2c.Lifter.eh_end_catch) : pile ARM continue, vraies adresses de retour et registres r4-r11 de l'appelant, le derouleur du jeu les lit */
 extern u32 nds_sp, nds_lr, nds_cs[8], nds_eh_regs[11]; extern u64 nds_eh_resume();
@@ -100,7 +120,39 @@ u32 nds_eh_enter(u32 func, u32 size, u32 sp); void nds_eh_leave(u32 key); u32 nd
 #define CALLF(f) do { u64 _t = ((u64 (*)())(f))(r0, r1, r2, r3, @STACK@); r0 = (u32)_t; r1 = (u32)(_t >> 32); } while (0)
 #endif
 """
+# "shared_regs" (patches.json) : seulement dans lifted.c des jeux qui le demandent
+# "arm_stack" (patches.json) : l'appel ne passe que r0-r3 et sp (nds_sp, defini par le runtime), l'appele lit ses arguments
+# sur la vraie pile ARM, comme le mode NDS_EH de Pokemon Dash sans les exceptions. gcc compile ainsi 6 a 8 fois plus vite :
+# 14 a 36 arguments a chaque appel coutaient l'essentiel de l'allocation de registres. Ajoute apres PRELUDE, qui ne change pas.
+ARM_STACK_PRELUDE = """
+extern u32 nds_sp;
+#undef CALLF
+#define CALLF(f) do { nds_sp = sp; u64 _t = ((u64 (*)())(f))(r0, r1, r2, r3); r0 = (u32)_t; r1 = (u32)(_t >> 32); } while (0)
+"""
+XR_EXTRA = 1024  # mots de pile en plus sous sp : les fonctions partagees empilent dans le cadre de la premiere appelee
+XR_PRELUDE = """
+u32 nds_xr[14], nds_xr_in;
+#define XR_OUT() (nds_xr[2] = r2, nds_xr[3] = r3, nds_xr[4] = r4, nds_xr[5] = r5, nds_xr[6] = r6, nds_xr[7] = r7, nds_xr[8] = r8, nds_xr[9] = r9, nds_xr[10] = r10, nds_xr[11] = r11, nds_xr[12] = r12, nds_xr[13] = sp)
+#define XR_IN() (nds_xr[4] = r4, nds_xr[5] = r5, nds_xr[6] = r6, nds_xr[7] = r7, nds_xr[8] = r8, nds_xr[9] = r9, nds_xr[10] = r10, nds_xr[11] = r11, nds_xr[12] = r12, nds_xr[13] = sp, nds_xr_in = 1)
+#define XR_LOAD() (r2 = nds_xr[2], r3 = nds_xr[3], r4 = nds_xr[4], r5 = nds_xr[5], r6 = nds_xr[6], r7 = nds_xr[7], r8 = nds_xr[8], r9 = nds_xr[9], r10 = nds_xr[10], r11 = nds_xr[11], r12 = nds_xr[12], sp = nds_xr[13])
+#define CALLX(f) do { XR_IN(); CALLF(f); XR_LOAD(); } while (0)
+#define CALLXI(a) do { u32 _xa = (a); if (XR_SHARED(_xa)) CALLX(nds_call_target(_xa)); else CALLF(nds_call_target(_xa)); } while (0)
+"""
+
+
+def xr_shared_macro(ranges):
+    """XR_SHARED(a) : l'adresse a est-elle dans une plage "shared_regs" ?"""
+    return "#define XR_SHARED(a) (%s)\n" % (" || ".join("((u32)(a) - 0x%xu) < 0x%xu" % (lo, hi - lo) for lo, hi in ranges) or "0")
+
+PRELUDE_TEMPLATE = PRELUDE
 PRELUDE = PRELUDE.replace("@STACK@", ", ".join("P32(sp + %d)" % (4 * k) for k in range(STACK_ARGS)))
+
+
+def set_stack_args(n):
+    """"stack_args" (patches.json) : plus de mots de pile passes a chaque appel, pour un jeu qui passe de grosses structures par valeur."""
+    global STACK_ARGS, PRELUDE
+    STACK_ARGS = n
+    PRELUDE = PRELUDE_TEMPLATE.replace("@STACK@", ", ".join("P32(sp + %d)" % (4 * k) for k in range(STACK_ARGS)))
 
 
 def reg_name(i):
@@ -119,6 +171,9 @@ class Lifter:
         self.th = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
         self.arm.detail = self.th.detail = True
         self.new_subs = {}
+        self.arm_stack = False  # "arm_stack" (patches.json) : sp = nds_sp, la vraie pile ARM ; pas de cadre stack_ ni de copie d'arguments (ARM_STACK_PRELUDE)
+        self.shared_ranges = []  # [(debut, fin)] : assembleur ecrit a la main qui se passe r2-r12 d'une fonction a l'autre (XR_PRELUDE)
+        self.sub_prefix = ""  # sous-routines d'un overlay ("overlays": "multi") : ovNNN_sub_...
         self.hooks = {}  # adresse -> fonction du runtime appelee a l'entree, avec r0
         self.exit_hooks = {}  # adresse -> fonction du runtime appelee a chaque sortie
         self.gates = {}  # adresse -> fonction du runtime appelee a l'entree, avec r0 : si elle ne renvoie pas 0, la fonction du jeu ne tourne pas
@@ -128,7 +183,12 @@ class Lifter:
         self.gosub_funcs = set()  # fonctions avec des sous-routines internes (bl dans la fonction, registres partages)
         self.sizes = {}
         self.debug_pc = False
+        self.armcc_thumb = False  # cle "armcc_thumb" du jeu : code Thumb d armcc (tables de demi-mots, epilogues partages)
+        self.mwcc_thumb_switch = False  # cle "mwcc_thumb_switch" du jeu : aiguillages Thumb de mwcc (add pc, rX)
         self.eh_end_catch = None  # adresse de __end_catch : le jeu lance de vraies exceptions C++ (NDS_EH du PRELUDE)
+        self.hook_all = False  # chaque fonction traduite passe par HOOK_ENTRY : un mod peut la remplacer
+        self.hooked = {}  # (adresse, nom) -> (nom, k) : nds_hook_slot[k] de la fonction (deux overlays peuvent avoir la meme adresse)
+        self.insn_hooks = {}  # adresse d'instruction -> k : NDS_INSN avant elle, nds_insn_slot[k] ("instruction_hooks" des mods)
 
     def decode(self, addr, thumb):
         raw = self.memory(addr, 8)
@@ -142,7 +202,7 @@ class Lifter:
             return self.symbols[addr]
         name = self.new_subs.get(addr)
         if name is None:
-            name = "sub_%08x" % addr
+            name = "%ssub_%08x" % (self.sub_prefix, addr)
             self.new_subs[addr] = name
         return name
 
@@ -342,6 +402,9 @@ class Lifter:
                 a, src = rv(ops[1]), ops[2]
             else:
                 a, src = d, ops[1]
+        if d is not None and re.fullmatch(r"0x[0-9a-f]+u", d):
+            # destination pc qu'aucun cas des sauts n'a prise (donnees lues comme du code) : rien d'assignable en C
+            return "nds_unhandled(__func__, 0x%x);" % ins.address
         val, carry = self.shifted(ins, src, setf and logic)
         pre = carry + " " if carry else ""
         if setf and not logic:
@@ -415,6 +478,9 @@ class Lifter:
             wb = "%s=%s;" % (base, off)
         elif pre_wb:
             wb = "%s=_a;" % base
+        if (wb and re.fullmatch(r"0x[0-9a-f]+u", base)) or (mn.startswith("ld") and re.fullmatch(r"0x[0-9a-f]+u", d or "")):
+            # reecriture de pc ou ldrh/ldrsh vers pc (donnees lues comme du code, Fairy Tail) : rien d'assignable en C
+            return "nds_unhandled(__func__, 0x%x);" % ins.address, False
         if mn == "ldrd":
             d2 = rv(ops[1])
             return s + "{u32 _x=RD32(_a&~3u),_y=RD32((_a&~3u)+4); %s %s=_x; %s=_y;}}" % (wb, d, d2), False
@@ -483,6 +549,13 @@ class Lifter:
 
     def branch(self, ins, mn, ops, labels):
         cond = ins.cc not in (ARM_CC_AL, 0)
+        if self.armcc_thumb and self.cur_thumb and mn in ("b", "bl") and ops[0].type in (ARM_OP_IMM, ARM_OP_PIMM):
+            # armcc : saut (b ou bl) vers l'epilogue d'une autre fonction (add sp ; pop ; bx) = le sien, copie ici
+            target = ops[0].imm & 0xFFFFFFFF
+            size = self.sizes.get(self.entry, 0)
+            if not self.entry <= target < self.entry + size and target not in self.symbols and self.is_epilogue(target):
+                labels.add(target)
+                return "goto L%08x;" % target, not cond
         if mn == "bl" and ops[0].type in (ARM_OP_IMM, ARM_OP_PIMM):
             target = ops[0].imm & 0xFFFFFFFF
             size = self.sizes.get(self.entry, 0)
@@ -509,6 +582,10 @@ class Lifter:
                     return self.gosub_ret("lr"), ins.cc in (ARM_CC_AL, 0)
                 return RET, True
             name = self.rv(ins, r)
+            if self.armcc_thumb and self.cur_thumb:
+                text = self.thumb_table(r, name, labels)
+                if text:
+                    return text, True
             if self.prev_set_lr:
                 return "CALLF(nds_call_target(%s));" % name, False
             return "if (%s==MAGIC_LR) { %s } CALLF(nds_call_target(%s)); %s" % (name, RET, name, RET), True
@@ -533,6 +610,10 @@ class Lifter:
             if self.prev_set_lr:
                 return "CALLF(nds_call_target(%s));" % name, False
             return "if (%s==MAGIC_LR) { %s } CALLF(nds_call_target(%s)); %s" % (name, RET, name, RET), True
+        if mn == "add" and self.mwcc_thumb_switch and self.cur_thumb:
+            text = self.mwcc_switch(ins, ops, labels)
+            if text:
+                return text, True
         # add pc, pc, rX, lsl #2 suivi d'une table de "b"
         if mn == "add":
             return self.jump_table(ins, ops, labels)
@@ -544,6 +625,155 @@ class Lifter:
             if prev.mnemonic.startswith("cmp") and prev.operands[1].type == ARM_OP_IMM:
                 return prev.operands[0].reg, prev.operands[1].imm + 1
         return None, None
+
+    def is_epilogue(self, at):
+        """Thumb : add sp, #n / pop {...} jusqu'a pop {..., pc} ou bx rX, rien d'autre."""
+        for _ in range(6):
+            i = self.decode(at, True)
+            if i is None:
+                return False
+            if i.mnemonic == "bx" or (i.mnemonic == "pop" and "pc" in i.op_str):
+                return True
+            if not (i.mnemonic == "pop" or (i.mnemonic == "add" and i.op_str.startswith("sp, #"))):
+                return False
+            at += i.size
+        return False
+
+    def thumb_table(self, r, name, labels):
+        """Table de demi-mots Thumb (cle "armcc_thumb" du jeu) : add rX, pc ; ldrh rX, [rX, #k] ; add rX, pc ; bx rX.
+        rX vaut deja l'adresse visee (bit Thumb compris) : on aiguille sur elle."""
+        if len(self.recent) < 3:
+            return None
+        a1, ld, a2 = self.recent[-3:]
+        def add_pc(i):
+            return i.mnemonic == "add" and len(i.operands) == 2 and i.operands[0].reg == r and i.operands[1].reg == ARM_REG_PC
+        if not (add_pc(a1) and add_pc(a2) and ld.mnemonic == "ldrh" and ld.operands[1].mem.base == r):
+            return None
+        # borne : "adds rX, rI, rI" juste avant, puis "cmp rI, #n" dans les quelques instructions d'avant (souvent
+        # atteint par un bls/bhi, donc absent de self.recent)
+        count = None
+        dbl = self.decode(a1.address - 2, True)
+        if dbl is not None and dbl.mnemonic.startswith("add") and len(dbl.operands) == 3 and dbl.operands[1].reg == dbl.operands[2].reg:
+            idx = dbl.operands[1].reg
+            for back in range(4, 20, 2):
+                c = self.decode(a1.address - back, True)
+                if c is not None and c.mnemonic == "cmp" and c.operands[0].reg == idx and c.operands[1].type == ARM_OP_IMM:
+                    count = c.operands[1].imm + 1
+                    break
+        base, pc2 = a1.address + 4 + ld.operands[1].mem.disp, a2.address + 4
+        if not count or count < 2:
+            # borne sur un autre registre (index = rX - k) : la table s'arrete au code de la premiere cible,
+            # ou a une cible hors de la fonction
+            size = self.sizes.get(self.entry, 0)
+            first, count = None, 0
+            while count < 256 and (first is None or base + 2 * count < first):
+                t = (pc2 + int.from_bytes(self.memory(base + 2 * count, 2), "little")) & ~1
+                if not (self.entry <= t < self.entry + size) or t <= a2.address:
+                    break
+                first = t if first is None else min(first, t)
+                count += 1
+        if not count or count > 512:
+            return None
+        cases = []
+        for i in range(count):
+            target = (pc2 + int.from_bytes(self.memory(base + 2 * i, 2), "little")) & ~1
+            if "case 0x%xu:" % target not in " ".join(cases):
+                cases.append("case 0x%xu: goto L%08x;" % (target, target))
+            labels.add(target)
+            self.extra_starts.append(target)
+        return "switch (%s & ~1u) { %s default: nds_unhandled(__func__, %s); }" % (name, " ".join(cases), name)
+
+    def mwcc_switch(self, ins, ops, labels):
+        """Aiguillage Thumb de mwcc (cle "mwcc_thumb_switch" du jeu) :
+        adds rX, rI, rI ; add rX, pc ; ldrh rX, [rX, #k] ; lsls rX, rX, #16 ; asrs rX, rX, #16 ; add pc, rX.
+        La table de demi-mots signes suit le code ; la cible est (adresse du add pc) + 4 + valeur."""
+        if len(ops) != 2 or ops[1].type != ARM_OP_REG or len(self.recent) < 4:
+            return None
+        r = ops[1].reg
+        ad, ld, sl, sr = self.recent[-4:]
+        if not (ad.mnemonic == "add" and len(ad.operands) == 2 and ad.operands[0].reg == r and ad.operands[1].reg == ARM_REG_PC):
+            return None
+        if not (ld.mnemonic == "ldrh" and ld.operands[1].mem.base == r):
+            return None
+        if not (sl.mnemonic.startswith("lsl") and sr.mnemonic.startswith("asr")):
+            return None
+        # borne : "adds rX, rI, rI" juste avant le add rX, pc, puis "cmp rI, #n" un peu avant
+        dbl = self.decode(ad.address - 2, True)
+        count = None
+        if dbl is not None and dbl.mnemonic.startswith("add") and len(dbl.operands) == 3 and dbl.operands[1].reg == dbl.operands[2].reg:
+            idx = dbl.operands[1].reg
+            for back in range(2, 20, 2):
+                c = self.decode(dbl.address - back, True)
+                if c is not None and c.mnemonic == "cmp" and c.operands[0].reg == idx and c.operands[1].type == ARM_OP_IMM:
+                    # la borne haute : le cmp suivi de bgt/bhi/ble/bls (cle <= n) ou bge/bhs/blo (cle < n) ; un "cmp rI, #0 ; blt" ne compte pas
+                    # le branchement peut venir apres des instructions qui ne touchent pas aux drapeaux (Pokemon Diamant :
+                    # cmp ; str ; add r0, sp, #0 ; strb ; bhi)
+                    at, br = c.address + 2, ""
+                    while at < dbl.address:
+                        nxt = self.decode(at, True)
+                        if nxt is None:
+                            break
+                        m = nxt.mnemonic
+                        if m.startswith("b"):
+                            br = m
+                            break
+                        if m in ("cmp", "cmn", "tst") or (m.endswith("s") and not m.startswith(("ldm", "stm"))):
+                            break
+                        at += nxt.size
+                    if c.operands[1].imm == 0 and br in ("bge", "blt"):
+                        continue  # borne basse (cmp rI, #0 ; bge vers la table) : la borne haute est plus haut (Pokemon Noir)
+                    if br in ("bgt", "bhi", "ble", "bls"):  # sortie si > n, ou entree si <= n
+                        count = c.operands[1].imm + 1
+                    elif br in ("bge", "bhs", "blo"):
+                        count = c.operands[1].imm
+                    else:
+                        continue
+                    break
+            if count is None:
+                # cle decalee : "cmp rS, #haut ; bgt" puis "subs rI, #bas ; bmi" (rI copie de rS) -> haut - bas + 1 cases
+                low = None
+                for back in range(2, 24, 2):
+                    c = self.decode(dbl.address - back, True)
+                    if c is None:
+                        break
+                    if low is None and c.mnemonic.startswith("sub") and c.operands[0].reg == idx and c.operands[-1].type == ARM_OP_IMM:
+                        low = c.operands[-1].imm
+                    elif low is None and c.mnemonic.startswith("add") and c.operands[0].reg == idx and c.operands[-1].type == ARM_OP_IMM \
+                            and len(c.operands) == 3 and c.operands[1].reg not in (idx, ARM_REG_PC, ARM_REG_SP):
+                        low = -c.operands[-1].imm  # "adds rI, rS, #k ; bmi" : cles -k .. haut (Pokemon Diamant)
+                    elif low is not None and c.mnemonic == "cmp" and c.operands[1].type == ARM_OP_IMM:
+                        count = c.operands[1].imm - low + 1
+                        break
+            if count is None:
+                # bornes en registre (Pokemon Diamant) : "cmp rX, rH ; bgt" puis "subs rL, rH, #k ; subs rI, rX, rL ; bmi"
+                # -> cles rH - k .. rH, soit k + 1 cases
+                sub = self.decode(dbl.address - 4, True)
+                lowk = self.decode(dbl.address - 6, True)
+                if (sub is not None and lowk is not None and sub.mnemonic.startswith("sub") and len(sub.operands) == 3
+                        and sub.operands[0].reg == idx and sub.operands[2].type == ARM_OP_REG
+                        and lowk.mnemonic.startswith("sub") and lowk.operands[0].reg == sub.operands[2].reg
+                        and lowk.operands[-1].type == ARM_OP_IMM):
+                    hreg = lowk.operands[1].reg if len(lowk.operands) == 3 else lowk.operands[0].reg
+                    c = self.decode(dbl.address - 10, True)
+                    nxt = self.decode(dbl.address - 8, True)
+                    if (c is not None and nxt is not None and c.mnemonic == "cmp" and c.operands[1].type == ARM_OP_REG
+                            and c.operands[1].reg == hreg and nxt.mnemonic in ("bgt", "bhi")):
+                        count = lowk.operands[-1].imm + 1
+        if not count or count > 512:
+            return None
+        base = ad.address + 4 + ld.operands[1].mem.disp
+        pc4 = ins.address + 4
+        cases, seen = [], set()
+        for i in range(count):
+            off = int.from_bytes(self.memory(base + 2 * i, 2), "little", signed=True)
+            target = (pc4 + off) & ~1
+            if off & 0xFFFFFFFF not in seen:
+                seen.add(off & 0xFFFFFFFF)
+                cases.append("case 0x%xu: goto L%08x;" % (off & 0xFFFFFFFF, target))
+            labels.add(target)
+            self.extra_starts.append(target)
+        name = self.rv(ins, r)
+        return "switch ((u32)%s) { %s default: nds_unhandled(__func__, 0x%x); }" % (name, " ".join(cases), ins.address)
 
     def jump_table(self, ins, ops, labels):
         idx = ops[-1] if len(ops) >= 2 else None
@@ -632,6 +862,8 @@ class Lifter:
                         text = text.replace("CALLF(", "lr=0x%xu;CALLF(" % (pc + ins.size))
                     if self.debug_pc:
                         text = "nds_pc = 0x%x; nds_r[0]=r0; nds_r[1]=r1; nds_r[2]=r2; nds_r[3]=r3; nds_r[4]=r4; nds_r[5]=r5; %s" % (pc, text)
+                    if pc in self.insn_hooks:
+                        text = "NDS_INSN(%d, 0x%xu); %s" % (self.insn_hooks[pc], pc, text)
                     out[pc] = (text, pc + ins.size, ins.size)
                     self.prev_set_lr = ins.mnemonic.startswith("mov") and ins.op_str.startswith("lr, pc")
                     self.recent.append(ins)
@@ -647,6 +879,12 @@ class Lifter:
                 pads.append(pad)
                 labels.add(pad)
                 work.append(pad)
+        # accroche a l'interieur d'une fonction (patches.json "hooks" sur une etiquette de boucle) : appelee a chaque passage,
+        # pour une attente pure qui ne laisse jamais passer d'interruption (Brain Training) ; l'entree est traitee plus bas
+        for a in list(out):
+            if a != entry and a in self.hooks:
+                t, n, sz = out[a]
+                out[a] = ("if (1) { extern void %s(u32); %s(r0); } %s" % (self.hooks[a], self.hooks[a], t), n, sz)
         lines = []
         addrs = sorted(out)
         for i, a in enumerate(addrs):
@@ -673,19 +911,24 @@ class Lifter:
                 marker = "  " + out[a][0]
                 text = text.replace(marker, label + "\n" + marker, 1)
         args = ", ".join(["u32 r0", "u32 r1", "u32 r2", "u32 r3"] + ["u32 a%d" % i for i in range(STACK_ARGS)])
+        xr = any(lo <= entry < hi for lo, hi in self.shared_ranges)
+        extra = XR_EXTRA if xr else 0
         head = [
-            "u64 %s(%s) {" % (name, args),
-            "  u32 stack_[%d]; u32 sp = HOST2DS(&stack_[%d]);" % (self.frame_words(out) + STACK_ARGS + 2, self.frame_words(out)),
+            "u64 %s(%s) {" % (name + "__o" if self.hook_all else name, args),
+            "  u32 stack_[%d]; u32 sp = HOST2DS(&stack_[%d]);" % (self.frame_words(out) + STACK_ARGS + 2 + extra, self.frame_words(out) + extra),
             "  u32 r4=0,r5=0,r6=0,r7=0,r8=0,r9=0,r10=0,r11=0,r12=0,lr=MAGIC_LR,res=0,sh=0,pc_val=0; u32 n=0,z=0,c=0,v=0;",
-            "  " + " ".join("stack_[%d]=a%d;" % (self.frame_words(out) + i, i) for i in range(STACK_ARGS)),
+            "  " + " ".join("stack_[%d]=a%d;" % (self.frame_words(out) + extra + i, i) for i in range(STACK_ARGS)),
         ]
+        if self.arm_stack and self.eh_end_catch is None:
+            head[1] = "  u32 sp = nds_sp;"
+            head[3] = ""
         if self.eh_end_catch is not None:
             head[1] = "  u32 sp = nds_sp;"
             head[2] = head[2].replace("lr=MAGIC_LR", "lr=nds_lr")
             head[2] = head[2].replace("r4=0,r5=0,r6=0,r7=0,r8=0,r9=0,r10=0,r11=0,", "r4=nds_cs[0],r5=nds_cs[1],r6=nds_cs[2],r7=nds_cs[3],r8=nds_cs[4],r9=nds_cs[5],r10=nds_cs[6],r11=nds_cs[7],")
             head[3] = "  u32 lr0_ = lr;"
             text = re.sub(r"\((\w+)==MAGIC_LR\)", r"(\1==MAGIC_LR||\1==lr0_)", text)
-            text = re.sub(r"\((\w+) != MAGIC_LR\)", r"(\1 != MAGIC_LR\&\&\1 != lr0_)", text)
+            text = re.sub(r"\((\w+) != MAGIC_LR\)", r"(\1 != MAGIC_LR&&\1 != lr0_)", text)
             if pads:
                 cases = " ".join("case 0x%xu: goto L%08x;" % (p, p) for p in pads)
                 head.append("  u32 eh_key_ = nds_eh_enter(0x%xu, 0x%xu, sp);" % (entry, self.sizes.get(entry, 0)))
@@ -701,10 +944,40 @@ class Lifter:
             body = body.replace(RET, "{ nds_eh_leave(eh_key_); " + RET + " }")
         if name in self.flag_funcs:
             body = body.replace(RET, "{ SAVEF(); " + RET + " }")
+        if any(lo <= entry < hi for lo, hi in self.shared_ranges):
+            # registres recus et rendus par nds_xr, appels qui les transmettent (CALLX)
+            body = body.replace("r4=0,r5=0,r6=0,r7=0,r8=0,r9=0,r10=0,r11=0,r12=0,", "r4=nds_xr[4],r5=nds_xr[5],r6=nds_xr[6],r7=nds_xr[7],r8=nds_xr[8],r9=nds_xr[9],r10=nds_xr[10],r11=nds_xr[11],r12=nds_xr[12],", 1)
+            body = body.replace("u32 sp = HOST2DS(", "u32 sp = nds_xr_in ? nds_xr[13] : HOST2DS(", 1)
+            body = body.replace("  u32 r4=nds_xr[4]", "  nds_xr_in = 0; u32 r4=nds_xr[4]", 1)
+            shared = {n for a, n in self.symbols.items() if any(lo <= a < hi for lo, hi in self.shared_ranges)}
+            shared |= {n for a, n in self.new_subs.items() if any(lo <= a < hi for lo, hi in self.shared_ranges)}
+            body = re.sub(r"CALLF\(nds_call_target\(([^()]*)\)\)", r"CALLXI(\1)", body)
+            body = re.sub(r"CALLF\((\w+)\)", lambda m: ("CALLX(%s)" if m.group(1) in shared else "CALLF(%s)") % m.group(1), body)
+            body = body.replace(RET, "{ XR_OUT(); " + RET + " }")
         if entry in self.exit_hooks:
             fn = self.exit_hooks[entry]
             body = body.replace(RET, "{ extern void %s(void); %s(); %s }" % (fn, fn, RET))
+        if self.hook_all:
+            k = self.hooked.setdefault((entry, name), (name, len(self.hooked)))[1]
+            body += "HOOK_ENTRY(%s, %d);\n" % (name, k)
         return body
+
+    def hook_table(self):
+        """Fin de lifted.c : les cases des accroches et la table adresse DS -> case, corps d'origine (nitro-pc/hooks.c)."""
+        rows = sorted(self.hooked.items())
+        out = ["void *nds_hook_slot[%d];" % max(len(rows), 1)]
+        out += ["u64 %s__o();" % name for _, (name, _) in rows]
+        out.append("const struct { u32 arm; u32 slot; void *orig; } nds_hook_table[] = {")
+        out += ["  {0x%08xu, %d, (void *)%s__o}," % (addr, k, name) for (addr, _), (name, k) in rows]
+        if not rows:
+            out.append("  {0, 0, 0},")
+        out.append("};\nconst unsigned nds_hook_count = %d;" % len(rows))
+        insns = sorted(self.insn_hooks.items())
+        out.append("void *nds_insn_slot[%d];" % max(len(insns), 1))
+        out.append("const struct { u32 arm; u32 slot; } nds_insn_table[] = {")
+        out += ["  {0x%08xu, %d}," % (addr, k) for addr, k in insns] or ["  {0, 0},"]
+        out.append("};\nconst unsigned nds_insn_count = %d;" % len(insns))
+        return "\n".join(out) + "\n"
 
     def landing_pad(self, entry, out):
         """Debut d'un bloc catch pas encore traduit : rien n'y saute, seul le derouleur y arrive. Il finit par __end_catch."""

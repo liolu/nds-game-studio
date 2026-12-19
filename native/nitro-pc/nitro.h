@@ -67,6 +67,29 @@ extern u32 nds_sp, nds_lr; /* pile ARM et retour de la fonction du jeu appelee, 
 void nds_copy(void *dst, const void *src, u32 n);
 void nds_zero(void *dst, u32 n);
 int nds_arg(const char *name, const char **value);
+/* mods.c : mods natifs (native/sdk/nds_mod.h). Une liste vide = rien a appeler, un seul test dans le runtime. */
+void nds_mods_load(void);
+void nds_mods_crash_note(void);
+const char *nds_mods_fingerprint(void);
+typedef struct { void *frame, *gx, *polygon, *present, *audio, *io_read, *io_write, *irq, *rom_read; } NdsCallbacks;
+extern NdsCallbacks nds_cb;
+extern int nds_mods_input_taken, nds_mods_mouse_captured;
+void nds_mods_frame(u32 frame);
+int nds_mods_gx(u32 cmd, u32 *params, u32 count);
+int nds_mods_polygon(void *vertices, int n, u32 attr, u32 tex, u32 pal); /* nds_vertex de nds_mod.h */
+void nds_mods_present(u32 *top, u32 *bottom, int w, int h, int stride);
+void nds_mods_audio(s16 *stereo, u32 frames);
+u32 nds_mods_io_read(u32 addr, u32 size, u32 value);
+int nds_mods_io_write(u32 addr, u32 size, u32 *value);
+void nds_mods_irq(u32 bits);
+void nds_mods_rom_read(u32 pos, u32 size, u8 *dst);
+/* calltab.c : accroches des fonctions */
+int nds_hook_install(u32 addr, void *fn, void **original);
+int nds_hook_peek(u32 addr, void **current);
+void *nds_hook_body(u32 addr);
+uptr nds_call_target_or_0(u32 a);
+extern int nds_fixed_clock; /* --fixed-clock (io.c) : images reproductibles */
+void snd_fixed_frame(void);
 /* context.c : fils verts (OS_SaveContext/OS_LoadContext) et piles de l'hote */
 extern uptr nds_last_load_sp;
 void nds_ctx_init(u32 ctx, u8 *stack, u32 size, void (*entry)(u32), u32 func); /* 1er OS_LoadContext(ctx) : entry(ctx) */
@@ -89,19 +112,6 @@ u32 io_cycles(void);
 void irq_deliver(void);
 void dma_vblank(void);
 
-/* first_person.c */
-void nds_fp_hold_arms(float *view);
-int nds_fp_in_hand(const float *view);
-int nds_fp_arm_slot(int slot);
-void nds_fp_crosshair(u32 *screen, int w, int h, int k, int stride);
-float fp_wrap_angle(float a);
-float fp_sine(float a);
-float fp_cosine(float a);
-float fp_arc_tangent(float y, float x);
-
-/* free_camera.c */
-int nds_free_camera(u32 camera);
-
 /* gx3d.c */
 void gx_write(u32 reg, u32 value);
 void gx_fifo_word(u32 value);
@@ -122,7 +132,13 @@ void present_init(void);
 void present_frame(void);
 u32 present_keys(void);
 u32 present_pad(void);
-u32 present_free_camera(void);
+void present_notice(const char *text, u32 ms);
+void present_input_extra(u32 *buttons, int *wheel, u32 *keys);
+const char *present_language(void);
+void io_set_speed(u32 pct);
+void snd_set_volume(u32 pct);
+u32 present_window_flags(void);
+void present_flags_changed(void);
 void present_touch(int *down, int *x, int *y);
 void present_mouse(int *x, int *y);
 void present_config(int *scale, int *ds_width);

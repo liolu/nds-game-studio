@@ -44,6 +44,10 @@ u32 os_stdin_read(void *buf, u32 max);
 /* Decoupe la ligne de commande : argv[0] = le programme. Renvoie argc (au plus `max`). Les chaines restent valides. */
 int os_get_args(const char **argv, int max);
 
+/* Bibliotheque partagee (mods natifs) : 0 si elle ne se charge pas ; os_lib_sym : 0 si le nom manque. */
+void *os_lib_open(const char *path);
+void *os_lib_sym(void *lib, const char *name);
+
 /* ------------------------------------------------------------------ fils */
 typedef void (*OsThreadFn)(void *arg);
 typedef void *OsEvent;
@@ -59,6 +63,12 @@ void os_yield(void);
 OsEvent os_event_create(void);
 void os_event_set(OsEvent e);
 void os_event_wait(OsEvent e); /* sans delai */
+
+/* Bornes de la pile du fil appelant telles que le systeme les connait. Les fils du jeu tournent sur leurs propres piles : le runtime
+ * les donne au systeme a chaque changement, sinon le deroulement d'une exception (C++ d'un mod, erreur d'un script Luau) les refuse.
+ * Sans objet hors de Windows (rien a faire). */
+void os_stack_bounds(uptr *lo, uptr *hi);
+void os_set_stack_bounds(uptr lo, uptr hi);
 
 /* Profil (--prof) : poignee du fil appelant, utilisable depuis un autre fil, puis echantillon du fil suspendu. */
 void *os_thread_self(void);
