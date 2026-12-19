@@ -5,6 +5,8 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ## Pas encore publié
 
+## 0.4.0 (19 décembre 2026)
+
 ### Ajouts
 
 - **Assets (F6) : les formats maison de 10 jeux se regardent** (avant : octets bruts, bruit ou image vide). Chaque
