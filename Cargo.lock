@@ -4527,7 +4527,7 @@ dependencies = [
 
 [[package]]
 name = "nds-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bevy",
  "dirs",
@@ -4550,7 +4550,7 @@ dependencies = [
 
 [[package]]
 name = "nds-game-studio"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bevy",
  "nds-engine",
@@ -4559,7 +4559,7 @@ dependencies = [
 
 [[package]]
 name = "nds-game-studio-app"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "nds-game-studio-installer"
@@ -4604,7 +4604,7 @@ dependencies = [
 
 [[package]]
 name = "nds-mod-tools"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cgmath",
  "encoding_rs",
@@ -4617,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "nds-net"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "igd-next",
  "serde",
@@ -4626,7 +4626,7 @@ dependencies = [
 
 [[package]]
 name = "nds-nitro"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cgmath",
  "image",
@@ -4638,14 +4638,14 @@ dependencies = [
 
 [[package]]
 name = "nds-video"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "ndsgs-common"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "serde",
