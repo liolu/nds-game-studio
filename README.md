@@ -1,11 +1,148 @@
+<div align="center">
+
 # Nds Game Studio
 
-Moteur de jeux DS natifs pour PC, en Rust avec [Bevy](https://bevy.org) 0.20.
-Il fait tourner sur PC des jeux pensés comme des jeux DS : deux écrans, boutons DS, stylet,
-2D et 3D. Il n'y a pas d'émulation. Les jeux comptent en pixels DS (256x192), mais le rendu est
-natif en qualité maximale : résolution réelle de la fenêtre, anticrénelage MSAA x4, texte net.
+**Les jeux DS, en natif sur PC. Sans émulateur.**
 
-## Langue
+Décompilation + runtime : le code du jeu est traduit pour le PC et tourne comme un vrai programme,<br>
+en pleine définition, sur deux écrans qu'on garde ensemble ou qu'on sépare.
+
+[![Release](https://img.shields.io/github/v/release/liolu/nds-game-studio?label=version&color=3b5ba5)](https://github.com/liolu/nds-game-studio/releases/latest)
+[![Expérimentale](https://img.shields.io/github/actions/workflow/status/liolu/nds-game-studio/experimental.yml?branch=experimental&label=experimental)](https://github.com/liolu/nds-game-studio/releases/tag/experimental)
+![Windows | macOS | Linux](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-2b2f3a)
+![Rust](https://img.shields.io/badge/Rust-Bevy%200.20-b7410e?logo=rust)
+
+<img src="docs/media/native-grid.gif" alt="Dix jeux DS qui tournent en natif" width="100%">
+
+<sub>Super Mario 64 DS, Tom and Jerry Tales, Lego Star Wars II, Zoo Keeper, Les Sims 2, WarioWare D.I.Y.,
+Rayman Raving Rabbids, Dragon Quest Monsters Joker 2 Pro, Pokémon Donjon Mystère : tous en natif, aucun émulateur.</sub>
+
+[Télécharger](#télécharger) · [Ce qu'il sait faire](#ce-quil-sait-faire) · [Touches](#touches) · [Documentation](#documentation)
+
+</div>
+
+---
+
+## Ce qu'il sait faire
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Jouer en natif
+
+Un clic sur **Jouer** : le launcher prépare le module natif du jeu depuis **ta** rom, puis le lance dans
+sa fenêtre. Pas d'émulation : le code ARM du jeu est traduit en C et tourne sur le runtime nitro-pc.
+
+<img src="docs/media/play-native-in-app.gif" alt="Lancer WarioWare D.I.Y. en natif depuis le launcher">
+
+</td>
+<td width="50%" valign="top">
+
+### Une bibliothèque soignée
+
+Jaquettes, dossiers, favoris, recherche (Ctrl+F) sur le nom, l'éditeur, l'année, le genre, les tags...
+Tri en un clic, vue grille ou liste, et l'avancement de la décompilation de chaque jeu.
+
+<img src="docs/media/library.gif" alt="La bibliothèque des jeux">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Le jukebox
+
+Toutes les musiques de tes jeux, lues directement dans les roms : un album par jeu, un mix,
+les titres favoris, des playlists, et un égaliseur qui met tous les morceaux au même volume.
+
+<img src="docs/media/jukebox.gif" alt="Le jukebox">
+
+</td>
+<td width="50%" valign="top">
+
+### Les assets en 3D (F6)
+
+Modèles, textures, sprites, animations, sons, vidéos, textes : des centaines de formats lus dans la rom,
+sans rien extraire. Les modèles 3D se tournent à la souris, les animations se jouent.
+
+<img src="docs/media/assets-3d.gif" alt="Les modèles 3D de Dragon Quest Monsters Joker 2 Pro">
+
+</td>
+</tr>
+</table>
+
+Et aussi :
+
+- **Deux écrans, à ta façon** : collés dans une seule fenêtre, ou l'écran du bas détaché (Alt + glisser) ;
+  format DS 4:3, 16:9, 16:10 ou plein ; rendu HD (MSAA x4) ou pixel.
+- **Manettes** : Xbox, PlayStation, Switch Pro, Joy-Con, 8BitDo..., avec le dessin de la manette qui s'allume.
+- **Mods** : la page Moding de chaque jeu, l'export/import des images, sons, vidéos et textes du jeu.
+- **Sauvegardes** par jeu, sûres (fichier temporaire + `.bak`), listées dans Options.
+- **Code en direct** (F5) : on modifie, le studio recompile et se relance au même endroit.
+- **Mises à jour** intégrées, canal stable ou expérimental.
+
+## Télécharger
+
+1. Prendre l'installeur de ton système dans la [dernière release](https://github.com/liolu/nds-game-studio/releases/latest)
+   (ou la pré-release [experimental](https://github.com/liolu/nds-game-studio/releases/tag/experimental) pour les
+   nouveautés du jour). Sur Mac, voir [Installer sur macOS](#installer-sur-macos).
+2. Glisser tes roms DS (`.nds`, `.dsi`) dans la fenêtre, ou les choisir avec **Ajouter des jeux**.
+3. Ouvrir un jeu, **Jouer**.
+
+> **Aucune rom n'est fournie** et les modules natifs ne sont jamais publiés : ils se fabriquent sur ton PC,
+> depuis ta propre rom. La liste des jeux qui démarrent est dans [native/GAMES.md](native/GAMES.md) ;
+> la plupart sont encore **expérimentaux** (ils peuvent planter ou ne rien afficher).
+
+### Installer sur macOS
+
+Le studio n'est pas notarisé par Apple : macOS bloque la première ouverture.
+
+1. Télécharger `nds-game-studio-installer-macos.zip` dans la
+   [dernière release](https://github.com/liolu/nds-game-studio/releases/latest), puis l'ouvrir.
+2. macOS refuse d'ouvrir l'installeur. Aller dans Réglages Système > Confidentialité et sécurité, puis
+   « Ouvrir quand même ». Avant macOS 15 : clic droit sur l'application, puis Ouvrir.
+3. L'installeur met le studio dans `~/Games/Nds Game Studio` et crée `Nds Game Studio` dans
+   `~/Applications`. Les roms vont dans le dossier `rom` de ce dossier.
+
+Avec le zip `...-macos.zip` à la place de l'installeur, garder `NdsGameStudio.app` dans son dossier et
+retirer d'abord la quarantaine, sinon macOS isole l'application loin de ses fichiers :
+
+```bash
+xattr -dr com.apple.quarantine "<dossier du zip>"
+```
+
+Sur Mac :
+
+- les jeux natifs se préparent aussi sur Mac (Apple Silicon et Intel), mais **c'est expérimental** : le launcher traduit
+  la rom avec `clang`, qui vient des outils en ligne de commande de Xcode. S'ils manquent, la page du jeu le dit ;
+  les installer avec `xcode-select --install` (pas besoin de Xcode lui-même). Le premier module met de 30 s à
+  1 min 30. Seul Lego Star Wars II (AL7E) a été essayé jusqu'à son écran titre, et sans fenêtre : le chemin complet
+  jusqu'à l'écran du launcher n'est pas encore vérifié. Détail dans [native/README.md](native/README.md) ;
+- F1, F5, F6, F8 et F9 demandent la touche `fn`, sauf si « Utiliser F1, F2... comme touches de fonction
+  standard » est activé dans les réglages du clavier ;
+- en cas de problème, le journal est `log/launcher.log` dans le dossier du studio.
+
+## Touches
+
+| | Clavier | Manette |
+| --- | --- | --- |
+| A / B / X / Y | X / Z / S / A | Est / Sud / Nord / Ouest |
+| L / R | Q / W | gâchettes hautes |
+| Start / Select | Entrée / Maj droite ou Retour arrière | Start / Select |
+| Croix | flèches | croix ou stick gauche |
+| Stylet | clic gauche sur l'écran du bas | |
+| Retour au launcher | Échap | Start + Select |
+
+Positions QWERTY (en AZERTY : la même place). Raccourcis : **F1** Options, **F5** Code, **F6** Assets,
+**F8** format d'écran, **F9** fusionner / séparer les écrans.
+
+---
+
+## Documentation
+
+<details>
+<summary><b>Langue</b></summary>
 
 L'interface est en anglais par défaut. **Options > Launcher > Langue** la passe en français, tout de
 suite et sans relancer ; le choix est gardé dans `options.toml` (`language = "fr"`). La fenêtre de mise
@@ -13,7 +150,10 @@ suite et sans relancer ; le choix est gardé dans `options.toml` (`language = "f
 Un texte s'écrit là où il sert, les deux langues côte à côte : `tr("Play", "Jouer")` ou
 `t!("{n} games", "{n} jeux")` (voir `crates/engine/src/i18n.rs`).
 
-## Le launcher
+</details>
+
+<details>
+<summary><b>Le launcher</b></summary>
 
 La fenêtre du studio s'ouvre sur le launcher, la bibliothèque des jeux de l'utilisateur.
 
@@ -42,7 +182,10 @@ La fenêtre du studio s'ouvre sur le launcher, la bibliothèque des jeux de l'ut
   des roms, versions). Échap revient à la vue des jeux.
 - Favoris et vue sont gardés dans `%APPDATA%\Nds Game Studio\launcher.toml`.
 
-## Les deux écrans
+</details>
+
+<details>
+<summary><b>Les deux écrans</b></summary>
 
 Les écrans se règlent quand un jeu tourne (le launcher tient dans une seule fenêtre).
 
@@ -59,7 +202,10 @@ Les écrans se règlent quand un jeu tourne (le launcher tient dans une seule fe
   En format large, les jeux voient plus de choses sur les côtés.
 - Fermer une des fenêtres quitte le studio.
 
-## Options (F1)
+</details>
+
+<details>
+<summary><b>Options (F1)</b></summary>
 
 **F1**, le bouton Options du launcher ou le bouton à trois traits de la barre de titre ouvre la fenêtre Options :
 
@@ -77,7 +223,10 @@ Les écrans se règlent quand un jeu tourne (le launcher tient dans une seule fe
 Ajouter une manette : un fichier `crates/engine/controllers/<id>.toml` (format dans
 [FORMAT.md](crates/engine/controllers/FORMAT.md)), puis l'ajouter à la liste de `controllers.rs`.
 
-## Sauvegardes
+</details>
+
+<details>
+<summary><b>Sauvegardes</b></summary>
 
 - **Options** : gardées d'un lancement à l'autre dans `%APPDATA%\Nds Game Studio\options.toml`
   (format, fusion, plein écran, rendu, recompilation auto, modèle de manette choisi, place et taille
@@ -89,7 +238,10 @@ Ajouter une manette : un fichier `crates/engine/controllers/<id>.toml` (format d
 - **Options > Sauvegardes** liste les sauvegardes de tous les jeux (taille, date), permet d'en
   supprimer (deux clics) et ouvre le dossier.
 
-## Voir et changer le code en direct
+</details>
+
+<details>
+<summary><b>Voir et changer le code en direct</b></summary>
 
 - **F5** ouvre la fenêtre « Code » : un éditeur des fichiers du jeu en cours (un onglet par
   fichier, molette pour défiler, clic pour placer le curseur, copier-coller). **Ctrl+S** (Cmd+S sur Mac) enregistre.
@@ -101,7 +253,10 @@ Ajouter une manette : un fichier `crates/engine/controllers/<id>.toml` (format d
   Code et le jeu continue avec l'ancien code.
 - Marche avec le dépôt sur le PC (compilation locale), pas dans une version installée.
 
-## Assets des jeux (F6)
+</details>
+
+<details>
+<summary><b>Assets des jeux (F6)</b></summary>
 
 **F6** (ou Options > Développement, ou l'onglet Moding d'un jeu) ouvre la fenêtre « Assets » : les
 fichiers des jeux, pour voir leurs modèles 3D et leurs images et nommer les objets du jeu.
@@ -173,7 +328,10 @@ fichiers des jeux, pour voir leurs modèles 3D et leurs images et nommer les obj
 - Lecture des formats : crate `crates/nitro` (la 3D reprend le code
   d'[apicula](https://github.com/scurest/apicula), licence 0BSD).
 
-## Un moteur pour des jeux différents
+</details>
+
+<details>
+<summary><b>Un moteur pour des jeux différents</b></summary>
 
 Chaque jeu a un `game.toml` qui dit ce qu'il attend de la console :
 
@@ -192,19 +350,10 @@ Chaque jeu a un `game.toml` qui dit ce qu'il attend de la console :
 Ajouter un module de jeu : un dossier dans `app/src/games/` avec `game.toml` et un plugin qui appelle
 `app.add_ds_game(include_str!("game.toml"), setup)`, puis l'ajouter dans `main.rs`.
 
-## Touches
+</details>
 
-| DS | Clavier (position QWERTY ; en AZERTY : même place) | Manette |
-| --- | --- | --- |
-| A / B / X / Y | X / Z / S / A | Est / Sud / Nord / Ouest |
-| L / R | Q / W | gâchettes hautes |
-| Start / Select | Entrée / Maj droite ou Retour arrière | Start / Select |
-| Croix | flèches | croix ou stick gauche |
-| Stylet | clic gauche sur l'écran du bas | |
-
-Échap (ou Start + Select) revient au launcher.
-
-## Compiler et lancer
+<details>
+<summary><b>Compiler et lancer</b></summary>
 
 ```bash
 build.cmd
@@ -216,36 +365,10 @@ run.cmd
 
 `run.cmd <id>` lance directement un jeu enregistré. Sous Linux/macOS : `./run.sh`.
 
-## Installer sur macOS
+</details>
 
-Le studio n'est pas notarisé par Apple : macOS bloque la première ouverture.
-
-1. Télécharger `nds-game-studio-installer-macos.zip` dans la
-   [dernière release](https://github.com/liolu/nds-game-studio/releases/latest), puis l'ouvrir.
-2. macOS refuse d'ouvrir l'installeur. Aller dans Réglages Système > Confidentialité et sécurité, puis
-   « Ouvrir quand même ». Avant macOS 15 : clic droit sur l'application, puis Ouvrir.
-3. L'installeur met le studio dans `~/Games/Nds Game Studio` et crée `Nds Game Studio` dans
-   `~/Applications`. Les roms vont dans le dossier `rom` de ce dossier.
-
-Avec le zip `...-macos.zip` à la place de l'installeur, garder `NdsGameStudio.app` dans son dossier et
-retirer d'abord la quarantaine, sinon macOS isole l'application loin de ses fichiers :
-
-```bash
-xattr -dr com.apple.quarantine "<dossier du zip>"
-```
-
-Sur Mac :
-
-- les jeux natifs se préparent aussi sur Mac (Apple Silicon et Intel), mais **c'est expérimental** : le launcher traduit
-  la rom avec `clang`, qui vient des outils en ligne de commande de Xcode. S'ils manquent, la page du jeu le dit ;
-  les installer avec `xcode-select --install` (pas besoin de Xcode lui-même). Le premier module met de 30 s à
-  1 min 30. Seul Lego Star Wars II (AL7E) a été essayé jusqu'à son écran titre, et sans fenêtre : le chemin complet
-  jusqu'à l'écran du launcher n'est pas encore vérifié. Détail dans [native/README.md](native/README.md) ;
-- F1, F5, F6, F8 et F9 demandent la touche `fn`, sauf si « Utiliser F1, F2... comme touches de fonction
-  standard » est activé dans les réglages du clavier ;
-- en cas de problème, le journal est `log/launcher.log` dans le dossier du studio.
-
-## Versions et mises à jour
+<details>
+<summary><b>Versions et mises à jour</b></summary>
 
 Le système de mise à jour vient de SpaceSpore : `tools/launcher` (fenêtre egui), `tools/updater`,
 `tools/installer`, `tools/common`. S'il n'y a rien à installer, `tools/launcher` ouvre tout de suite le
@@ -258,7 +381,12 @@ studio ; pour choisir une version : Options > Launcher (il se rouvre avec `--ver
 - Numéro de version : seulement `[workspace.package] version` dans `Cargo.toml`. Si cette version
   existe déjà, la CI augmente le dernier chiffre.
 
-## Pour plus tard
+</details>
+
+<details>
+<summary><b>Pour plus tard</b></summary>
 
 Le dossier [future/](future/README.md) liste les fonctions prévues, par exemple le
 [multijoueur](future/multijoueur.md) en réseau local et par Internet, comme dans SpaceSpore.
+
+</details>
