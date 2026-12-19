@@ -216,6 +216,9 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Changements
 
+- Page GitHub : README en anglais (`README.md`) et en français (`README.fr.md`), avec un lien pour passer de l'un à
+  l'autre en haut de chaque page.
+
 - Page GitHub : nouveau README, avec des GIF du studio (dix jeux DS en natif, la bibliothèque, le jukebox, les
   modèles 3D de la fenêtre Assets) ; la documentation détaillée est rangée en sections repliables.
 
