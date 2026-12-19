@@ -5,6 +5,11 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ## Pas encore publié
 
+### Changements
+
+- CI du SDK des mods : le modèle se compile de nouveau sous Windows. Le runner Windows de GitHub n'a plus
+  `unzip` ; l'archive du SDK s'ouvre avec Python. Rien ne change pour les créateurs de mods.
+
 ## 0.4.0 (19 décembre 2026)
 
 ### Ajouts
