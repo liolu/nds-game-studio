@@ -216,6 +216,9 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Changements
 
+- Page GitHub : nouveau README, avec des GIF du studio (dix jeux DS en natif, la bibliothèque, le jukebox, les
+  modèles 3D de la fenêtre Assets) ; la documentation détaillée est rangée en sections repliables.
+
 - Jeux natifs : la boîte à outils publiée contient le SDK des mods (`native/sdk`), dont le runtime a besoin. Sans lui,
   la boîte 22 téléchargée ne compilait aucun jeu (« nds_mod.h: No such file or directory »). Boîte 23.
 
