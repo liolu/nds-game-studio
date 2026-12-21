@@ -1042,6 +1042,17 @@ fn language_text(path: &str, exported: &HashSet<&str>) -> Option<(String, String
     if !homtext::LANGUAGES.iter().any(|(code, _)| *code == language) {
         return None;
     }
+    if bank == homtext::POLICE {
+        // Les lettres en plus de la langue : elles vont avec les textes de l'archive, n'importe quelle banque la désigne
+        let mut rest = base;
+        loop {
+            let start = format!("{rest}.textes/");
+            if let Some(file) = exported.iter().filter(|f| f.starts_with(&start)).min() {
+                return Some((file.to_string(), language.to_string()));
+            }
+            rest = rest.split_once('/')?.1;
+        }
+    }
     let file = format!("{base}.textes/{bank}");
     Some((exported_path(&file, exported)?.to_string(), language.to_string()))
 }
@@ -1081,6 +1092,8 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
     let mut pack_natives = BTreeMap::new();
     // Les textes d'une seule langue (`<archive>.textes/<langue>/...`, homtext) : des mods, puis les vôtres
     let mut language_files: BTreeMap<(String, String), PathBuf> = BTreeMap::new();
+    // Les lettres en plus d'une langue (`<archive>.textes/<langue>/police.txt`) : (archive, langue) -> (une banque, fichier)
+    let mut language_police: BTreeMap<(String, String), (String, PathBuf)> = BTreeMap::new();
     let mut report = Report::default();
     for pack in &packs {
         let name = pack.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -1095,7 +1108,12 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
                     }
                     None if language_text(&path, &exported).is_some() => {
                         let (file, language) = language_text(&path, &exported).unwrap_or_default();
-                        language_files.insert((file, language), folder.join(&path));
+                        if path.ends_with(&format!("/{}", homtext::POLICE)) {
+                            let base = file.split_once(".textes/").map_or(String::new(), |(b, _)| b.to_string());
+                            language_police.insert((base, language), (file, folder.join(&path)));
+                        } else {
+                            language_files.insert((file, language), folder.join(&path));
+                        }
                     }
                     None if sub == DROP_INS => {
                         pack_natives.insert(path, bytes);
@@ -1111,6 +1129,10 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
             let path = root.join(format!("{base}.textes/{language}/{bank}"));
             if path.is_file() {
                 language_files.insert((item.file.clone(), language.to_string()), path);
+            }
+            let police = root.join(format!("{base}.textes/{language}/{}", homtext::POLICE));
+            if police.is_file() {
+                language_police.insert((base.to_string(), language.to_string()), (item.file.clone(), police));
             }
         }
     }
@@ -1160,14 +1182,16 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
             Err(e) => report.errors.push(format!("{} : {e}", item.file)),
         }
     }
-    for ((file, language), path) in &language_files {
+    let polices = language_police.into_iter().map(|((_, language), (file, path))| ((file, language), (path, true)));
+    for ((file, language), (path, police)) in language_files.into_iter().map(|(k, p)| (k, (p, false))).chain(polices).collect::<Vec<_>>().iter() {
         let Some(item) = manifest.items.iter().find(|i| &i.file == file) else { continue };
         let Recipe::HomText { bank } = &item.recipe else { continue };
+        let bank = if *police { homtext::POLICE } else { bank.as_str() };
         let read = game.at(&item.source).and_then(|source| Ok((source, std::fs::read(path).map_err(|e| e.to_string())?)));
         match read {
             Ok((source, lines)) => {
                 game.hom_texts.entry(source).or_default().insert(format!("{language}/{bank}"), String::from_utf8_lossy(&lines).into_owned());
-                report.applied.push(format!("{} ({language})", item.file));
+                report.applied.push(if *police { format!("{} ({language})", path.display()) } else { format!("{} ({language})", item.file) });
             }
             Err(e) => report.errors.push(format!("{file} ({language}) : {e}")),
         }

@@ -25,6 +25,13 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   `de/`, `it/`, `es/`) ne change que l'emplacement de cette langue. Les lettres accentuées de la police du jeu sont
   permises. C'est ce qui permet le mod de traductions du dépôt de mods (`mod-langue` : français, allemand, italien,
   espagnol).
+- **Outil de mod : des langues que Heroes of Mana n'avait pas.** Un dossier `zh/`, `ko/`, `ar/`, `ru/`... (18 codes de
+  langue) ajoute un emplacement de langue au jeu. Son `police.txt` (une lettre par ligne, glyphe 16x16 en hexa) ajoute
+  à la police de cet emplacement les lettres qui lui manquent : caractères chinois, hangul, cyrillique, arabe. L'arabe
+  et l'hébreu sont mis en forme (lettres liées) et retournés ligne par ligne, puisque le jeu écrit de gauche à droite.
+  Le mod langue choisit l'emplacement avec son réglage « Langue ». Une unité de `police.txt` peut aussi être une
+  grappe de plusieurs caractères (syllabe thaïe, devanagari...) dessinée d'un bloc, sur un ou plusieurs glyphes : la
+  plus longue qui commence à un endroit du texte passe avant ses lettres.
 
 ### Changements
 

@@ -18,7 +18,17 @@ const BRANCHES: [(&str, [usize; 2]); 3] = [("interface", [4, 2]), ("messages", [
 const ENGLISH: usize = 1;
 /// Les emplacements des langues, ceux de la langue de la console DS : un dossier `fr/`, `de/`... à côté des banques
 /// ne change que l'emplacement de sa langue. La version européenne fixe la sienne à l'anglais : le mod langue la remet.
-pub const LANGUAGES: [(&str, usize); 6] = [("ja", 0), ("en", 1), ("fr", 2), ("de", 3), ("it", 4), ("es", 5)];
+/// Au-delà de 5, des langues que le jeu n'a jamais eues (6 chinois et 7 coréen comme la console DSi) : le noeud de langue
+/// s'allonge (le jeu prend l'emplacement 0 pour un numéro trop grand) et `<langue>/police.txt` ajoute ses lettres à la
+/// police 5/13 de cet emplacement (`homlang`). Même table que `hom_langues.SLOTS` et le script du mod langue.
+pub const LANGUAGES: [(&str, usize); 22] = [
+    ("ja", 0), ("en", 1), ("fr", 2), ("de", 3), ("it", 4), ("es", 5), ("zh", 6), ("ko", 7), ("ar", 8), ("ru", 9), ("he", 10),
+    ("zh-hant", 11), ("pl", 12), ("tr", 13), ("vi", 14), ("pt", 15), ("uk", 16), ("el", 17), ("th", 18), ("hi", 19),
+    ("bn", 20), ("ta", 21),
+];
+const FONT: [usize; 2] = [5, 13];
+/// Le fichier des lettres en plus d'une langue, dans son dossier
+pub const POLICE: &str = "police.txt";
 const NEW_LINE: u8 = 0xE0;
 
 fn rd(d: &[u8], at: usize) -> Option<usize> {
@@ -176,7 +186,10 @@ fn decode(font: &Font, s: &[u8]) -> String {
     out
 }
 
-fn encode(font: &Font, t: &str) -> Result<Vec<u8>, String> {
+/// `extra` : les unités qu'une langue ajoute (`homlang`) ; une grappe de plusieurs caractères passe avant ses lettres,
+/// la plus longue qui commence ici.
+fn encode(font: &Font, t: &str, extra: &HashMap<String, Vec<u16>>) -> Result<Vec<u8>, String> {
+    let longest = extra.keys().map(|k| k.chars().count()).max().unwrap_or(1);
     let mut out = Vec::new();
     let mut rest = t;
     let hex = |s: &str| u16::from_str_radix(s, 16).map_err(|_| format!("commande illisible : {{{s}}}"));
@@ -197,9 +210,19 @@ fn encode(font: &Font, t: &str) -> Result<Vec<u8>, String> {
             }
             rest = &rest[end + 1..];
         } else {
-            let g = font.code.get(&c).ok_or_else(|| format!("lettre absente de la police : {c:?}"))?;
-            out.extend(g.to_be_bytes());
-            rest = &rest[c.len_utf8()..];
+            let ends: Vec<usize> = rest.char_indices().map(|(i, ch)| i + ch.len_utf8()).take(longest).collect();
+            let cluster = ends.iter().skip(1).rev().find_map(|&end| extra.get(&rest[..end]).map(|codes| (end, codes.clone())));
+            let (end, codes) = match cluster {
+                Some(found) => found,
+                None => {
+                    let single = font.code.get(&c).map(|g| vec![*g]).or_else(|| extra.get(&rest[..c.len_utf8()]).cloned());
+                    (c.len_utf8(), single.ok_or_else(|| format!("lettre absente de la police : {c:?}"))?)
+                }
+            };
+            for g in codes {
+                out.extend(g.to_be_bytes());
+            }
+            rest = &rest[end..];
         }
     }
     Ok(out)
@@ -255,9 +278,8 @@ pub fn import(d: &[u8], files: &BTreeMap<String, String>) -> Result<Vec<u8>, Str
     let mut by_language: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
     let mut common = BTreeMap::new();
     for (name, text) in files {
-        match name.split_once('/').filter(|(head, _)| LANGUAGES.iter().any(|(code, _)| code == head)) {
+        match name.split_once('/').and_then(|(head, rest)| LANGUAGES.iter().find(|(code, _)| *code == head).map(|(code, _)| (*code, rest))) {
             Some((code, rest)) => {
-                let code = LANGUAGES.iter().find(|(c, _)| *c == code).map(|(c, _)| *c).unwrap_or_default();
                 by_language.entry(code).or_default().insert(rest.to_string(), text.clone());
             }
             None => {
@@ -265,6 +287,14 @@ pub fn import(d: &[u8], files: &BTreeMap<String, String>) -> Result<Vec<u8>, Str
             }
         }
     }
+    // Les lettres en plus de chaque langue, et le code de chacune
+    let mut letters = BTreeMap::new();
+    for (code, set) in &by_language {
+        if let Some(text) = set.get(POLICE) {
+            letters.insert(*code, crate::homlang::parse_police(text).map_err(|e| format!("{code}/{e}"))?);
+        }
+    }
+    let no_extra = HashMap::new();
     let touches = |set: &BTreeMap<String, String>, name: &str| set.keys().any(|f| f.starts_with(&format!("{name}/")));
     for (name, branch) in BRANCHES {
         let lang_node = node_at(&d, &branch).ok_or("skana.dat inattendu")?;
@@ -272,7 +302,8 @@ pub fn import(d: &[u8], files: &BTreeMap<String, String>) -> Result<Vec<u8>, Str
         let old_root = child(&d, lang_node, ENGLISH).ok_or("skana.dat inattendu")?;
         let mut root = old_root;
         if touches(&common, name) {
-            root = copy(&mut d, old_root, &mut Vec::new(), name, &common, &font, &mut HashMap::new(), 0)?.0;
+            let text = Text { font: &font, extra: &no_extra, language: "" };
+            root = copy(&mut d, old_root, &mut Vec::new(), name, &common, &text, &mut HashMap::new(), 0)?.0;
             for lang in 0..languages {
                 if child(&d, lang_node, lang) == Some(old_root) {
                     let at = lang_node + 4 + 4 * lang;
@@ -281,16 +312,68 @@ pub fn import(d: &[u8], files: &BTreeMap<String, String>) -> Result<Vec<u8>, Str
             }
         }
         for (code, set) in &by_language {
-            let lang = LANGUAGES.iter().find(|(c, _)| c == code).map_or(usize::MAX, |(_, n)| *n);
-            if lang >= languages || !touches(set, name) {
+            let slot = LANGUAGES.iter().find(|(c, _)| c == code).map_or(usize::MAX, |(_, n)| *n);
+            if !touches(set, name) {
                 continue;
             }
-            let own = copy(&mut d, root, &mut Vec::new(), name, set, &font, &mut HashMap::new(), 0)?.0;
-            let at = lang_node + 4 + 4 * lang;
-            d[at..at + 4].copy_from_slice(&(own as u32).to_le_bytes());
+            let extra: HashMap<String, Vec<u16>> = letters.get(code).map(|l| l.iter().map(|(u, l)| (u.clone(), l.codes.clone())).collect()).unwrap_or_default();
+            let text = Text { font: &font, extra: &extra, language: code };
+            let own = copy(&mut d, root, &mut Vec::new(), name, set, &text, &mut HashMap::new(), 0)?.0;
+            set_slot(&mut d, &branch, slot, own)?;
+        }
+    }
+    if !letters.is_empty() {
+        let fonts = node_at(&d, &FONT).ok_or("skana.dat inattendu")?;
+        let base = child(&d, fonts, ENGLISH).ok_or("skana.dat inattendu")?;
+        for (code, set) in &letters {
+            let slot = LANGUAGES.iter().find(|(c, _)| c == code).map_or(usize::MAX, |(_, n)| *n);
+            let built = crate::homlang::build_font(&d, base, set).ok_or("police du jeu illisible")?;
+            align(&mut d);
+            let start = d.len();
+            d.extend(built);
+            set_slot(&mut d, &FONT, slot, start)?;
         }
     }
     Ok(d)
+}
+
+/// Fait pointer l'emplacement `slot` du noeud de langue `path` sur `target` ; un noeud trop court est recopié plus long
+/// à la fin de l'archive, les emplacements en plus sur l'anglais.
+fn set_slot(d: &mut Vec<u8>, path: &[usize], slot: usize, target: usize) -> Result<(), String> {
+    let node = node_at(d, path).ok_or("skana.dat inattendu")?;
+    let mut kids = children(d, node).ok_or("skana.dat inattendu")?;
+    if slot < kids.len() {
+        let at = node + 4 + 4 * slot;
+        d[at..at + 4].copy_from_slice(&(target as u32).to_le_bytes());
+        return Ok(());
+    }
+    if slot > 64 {
+        return Err("emplacement de langue trop grand".into());
+    }
+    let english = *kids.get(ENGLISH).ok_or("skana.dat inattendu")?;
+    kids.resize(slot + 1, english);
+    kids[slot] = target;
+    align(d);
+    let start = d.len();
+    d.extend((kids.len() as u32).to_le_bytes());
+    for k in &kids {
+        d.extend((*k as u32).to_le_bytes());
+    }
+    d.extend((*kids.iter().max().unwrap_or(&start) as u32).to_le_bytes());
+    let parent_at = match path {
+        [top] => 4 + 4 * top,
+        [head @ .., last] => node_at(d, head).ok_or("skana.dat inattendu")? + 4 + 4 * last,
+        [] => return Err("skana.dat inattendu".into()),
+    };
+    d[parent_at..parent_at + 4].copy_from_slice(&(start as u32).to_le_bytes());
+    Ok(())
+}
+
+/// Ce qu'il faut pour écrire les messages d'une langue : la police du jeu, ses lettres en plus, son sens d'écriture.
+struct Text<'a> {
+    font: &'a Font,
+    extra: &'a HashMap<String, Vec<u16>>,
+    language: &'a str,
 }
 
 fn align(d: &mut Vec<u8>) {
@@ -301,16 +384,16 @@ fn align(d: &mut Vec<u8>) {
 
 /// Recopie un noeud et ce qu'il y a dessous à la fin de l'archive ; rend son début et sa fin.
 #[allow(clippy::too_many_arguments)]
-fn copy(d: &mut Vec<u8>, node: usize, path: &mut Vec<usize>, branch: &str, files: &BTreeMap<String, String>, font: &Font, done: &mut HashMap<usize, (usize, usize)>, depth: usize) -> Result<(usize, usize), String> {
+fn copy(d: &mut Vec<u8>, node: usize, path: &mut Vec<usize>, branch: &str, files: &BTreeMap<String, String>, text: &Text, done: &mut HashMap<usize, (usize, usize)>, depth: usize) -> Result<(usize, usize), String> {
     if let Some(&span) = done.get(&node) {
         return Ok(span);
     }
     let span = if is_bank(d, node) {
         let (mut strings, word4) = read_bank(d, node).ok_or("banque de textes illisible")?;
         let file = bank_file(branch, path);
-        if let Some(text) = files.get(&file) {
-            for (k, t) in parse_txt(text) {
-                let bytes = encode(font, &t).map_err(|e| format!("{file} {k} : {e}"))?;
+        if let Some(lines) = files.get(&file) {
+            for (k, t) in parse_txt(lines) {
+                let bytes = encode(text.font, &crate::homlang::for_game(&t, text.language), text.extra).map_err(|e| format!("{file} {k} : {e}"))?;
                 *strings.get_mut(k).ok_or_else(|| format!("{file} : pas de message {k} dans le jeu"))? = bytes;
             }
         }
@@ -325,7 +408,7 @@ fn copy(d: &mut Vec<u8>, node: usize, path: &mut Vec<usize>, branch: &str, files
         let mut kids = Vec::new();
         for (i, c) in children(d, node).ok_or("skana.dat inattendu")?.into_iter().enumerate() {
             path.push(i);
-            kids.push(copy(d, c, path, branch, files, font, done, depth + 1)?);
+            kids.push(copy(d, c, path, branch, files, text, done, depth + 1)?);
             path.pop();
         }
         align(d);
@@ -349,18 +432,20 @@ mod tests {
     fn letters_and_commands_come_back() {
         let font = font();
         for text in ["{EC} Il y a très longtemps... À l'époque\\n Œuvre, ça !{E2}{F2}", "{ED:05}{EE:05} Hm ?–{G:0008}{E2}", "àâäçèéêëîïôöùûüÿ ÉÈÊ ß"] {
-            let bytes = encode(&font, text).unwrap();
+            let bytes = encode(&font, text, &HashMap::new()).unwrap();
             assert_eq!(decode(&font, &bytes), text);
         }
-        assert_eq!(encode(&font, "é").unwrap(), vec![0x06, 0x3D]);
-        assert_eq!(encode(&font, "É").unwrap(), vec![0x06, 0x1E]);
-        assert!(encode(&font, "«").is_err());
+        assert_eq!(encode(&font, "é", &HashMap::new()).unwrap(), vec![0x06, 0x3D]);
+        assert_eq!(encode(&font, "É", &HashMap::new()).unwrap(), vec![0x06, 0x1E]);
+        assert!(encode(&font, "«", &HashMap::new()).is_err());
+        let extra = HashMap::from([("สี".to_string(), vec![0x901, 0x902]), ("ส".to_string(), vec![0x903])]);
+        assert_eq!(encode(&font, "สีส a", &extra).unwrap(), vec![0x09, 0x01, 0x09, 0x02, 0x09, 0x03, 0x00, 0x00, 0x00, 0x41]);
     }
 
     /// Une petite archive : 4/2, 4/3 et 8/1 avec 2 langues chacune sur la même banque.
     fn archive() -> Vec<u8> {
         let font = font();
-        let bank = write_bank(&[encode(&font, "Hello").unwrap(), Vec::new(), encode(&font, "{EC} World{E2}").unwrap()], [0x14, 0, 0, 0]);
+        let bank = write_bank(&[encode(&font, "Hello", &HashMap::new()).unwrap(), Vec::new(), encode(&font, "{EC} World{E2}", &HashMap::new()).unwrap()], [0x14, 0, 0, 0]);
         let mut d = b"ANAG".to_vec();
         d.resize(0x40, 0);
         let mut langs = Vec::new();
@@ -424,5 +509,23 @@ mod tests {
         assert_eq!(first(3), "Guten Tag");
         let again: BTreeMap<String, String> = export(&out).into_iter().collect();
         assert_eq!(again["scenes/00.txt"], "0\tBonjour\n2\t{EC} World{E2}\n");
+    }
+
+    #[test]
+    fn a_new_language_lengthens_the_language_node() {
+        let d = archive();
+        let new = BTreeMap::from([("ru/scenes/00.txt".to_string(), "0\tPrivet\n".to_string())]);
+        let out = import(&d, &new).unwrap();
+        let lang_node = node_at(&out, &[8, 1]).unwrap();
+        assert_eq!(rd(&out, lang_node), Some(10));
+        let first = |lang: usize| {
+            let mut node = child(&out, lang_node, lang).unwrap();
+            while !is_bank(&out, node) {
+                node = child(&out, node, 0).unwrap();
+            }
+            decode(&font(), &read_bank(&out, node).unwrap().0[0])
+        };
+        assert_eq!((first(9), first(8), first(ENGLISH)), ("Privet".to_string(), "Hello".to_string(), "Hello".to_string()));
+        assert_eq!(node_at(&out, &[4, 2]), node_at(&d, &[4, 2]), "les autres branches ne bougent pas");
     }
 }
