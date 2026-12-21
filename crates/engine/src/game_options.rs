@@ -44,6 +44,8 @@ pub struct Layer {
     pub volume: Option<u32>,
     /// `game` (celle du jeu), `ja`, `en`, `fr`, `de`, `it`, `es`.
     pub language: Option<String>,
+    /// Options de lancement tapées dans l'onglet Jouer (`-intro -mute`...), comme celles de Steam.
+    pub launch: Option<String>,
 }
 
 impl Layer {
@@ -105,6 +107,11 @@ impl OptionsFile {
 
     pub fn language(&self, code: Option<&str>) -> String {
         self.layers(code).into_iter().flatten().find_map(|l| l.language.clone()).unwrap_or_else(|| "game".into())
+    }
+
+    /// La ligne d'options de lancement, telle que tapée.
+    pub fn launch_line(&self, code: Option<&str>) -> String {
+        self.layers(code).into_iter().flatten().find_map(|l| l.launch.clone()).unwrap_or_default()
     }
 
     fn layer_mut(&mut self, code: Option<&str>) -> &mut Layer {
@@ -234,8 +241,74 @@ pub fn saved_scroll() -> f32 {
 
 /// Le numéro de langue à passer au module (`--ds-lang`), ou rien pour garder celle du jeu.
 pub fn ds_language(code: &str) -> Option<u8> {
+    if let Some(language) = launch_options(code).language {
+        return language;
+    }
     let chosen = get().language(Some(code));
     LANGUAGES.iter().find(|(id, ..)| *id == chosen).and_then(|(_, n, ..)| *n)
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+//  Options de lancement (onglet Jouer d'un jeu)
+// ─────────────────────────────────────────────────────────────────────────
+
+/// Ce que dit la ligne d'options de lancement d'un jeu. Seules les options connues passent : la ligne ne devient
+/// jamais la ligne de commande du module.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaunchOptions {
+    /// `-intro` : le jeu démarre sur son menu (mod Passer l'intro, même coupé dans l'onglet Moding).
+    pub skip_intro: bool,
+    /// `-mute` : pas de son.
+    pub mute: bool,
+    /// `-lang xx` : langue de la console pour cette partie (`Some(None)` = celle du jeu).
+    pub language: Option<Option<u8>>,
+    /// Ce qui n'a pas été compris, montré sous la barre.
+    pub unknown: Vec<String>,
+}
+
+/// Les options connues, pour l'aide sous la barre : (option, en anglais, en français).
+pub const LAUNCH_HELP: [(&str, &str, &str); 3] = [
+    ("-intro", "skip the intro (Skip intro mod)", "passer l'intro (mod Passer l'intro)"),
+    ("-mute", "no sound", "sans le son"),
+    ("-lang fr", "console language (en, fr, de, it, es, ja, game)", "langue de la console (en, fr, de, it, es, ja, game)"),
+];
+
+/// Lit une ligne d'options. Un ou deux tirets, majuscules ou non : `-intro`, `--Intro`, `-skipintro`, `-nointro`.
+pub fn parse_launch(line: &str) -> LaunchOptions {
+    let mut options = LaunchOptions::default();
+    let mut words = line.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        let name = word.trim_start_matches('-').to_ascii_lowercase();
+        let (name, value) = match name.split_once('=') {
+            Some((n, v)) => (n.to_string(), Some(v.to_string())),
+            None => (name, None),
+        };
+        match name.as_str() {
+            _ if !word.starts_with('-') => options.unknown.push(word.to_string()),
+            "intro" | "skipintro" | "skip-intro" | "nointro" | "no-intro" => options.skip_intro = true,
+            "mute" | "nosound" => options.mute = true,
+            "lang" | "language" => {
+                let value = value.or_else(|| words.next_if(|w| !w.starts_with('-')).map(|w| w.to_ascii_lowercase()));
+                match value.as_deref().and_then(|v| LANGUAGES.iter().find(|(id, ..)| *id == v)) {
+                    Some((_, number, ..)) => options.language = Some(*number),
+                    None => options.unknown.push(format!("{word} {}", value.unwrap_or_default()).trim().to_string()),
+                }
+            }
+            _ => options.unknown.push(word.to_string()),
+        }
+    }
+    options
+}
+
+/// Les options de lancement d'un jeu.
+pub fn launch_options(code: &str) -> LaunchOptions {
+    parse_launch(&get().launch_line(Some(code)))
+}
+
+/// Garde la ligne tapée pour ce jeu ; vide, elle est retirée.
+pub fn set_launch(code: &str, line: &str) {
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    change(|o| o.layer_mut(Some(code)).launch = (!line.is_empty()).then_some(line));
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -486,7 +559,7 @@ pub fn spawn_editor(c: &mut ChildSpawnerCommands, scope: Option<String>, font: O
     }
 }
 
-static EMPTY: Layer = Layer { keys: BTreeMap::new(), speed_keys: BTreeMap::new(), speed: None, fast_speed: None, volume: None, language: None };
+static EMPTY: Layer = Layer { keys: BTreeMap::new(), speed_keys: BTreeMap::new(), speed: None, fast_speed: None, volume: None, language: None, launch: None };
 
 #[allow(clippy::too_many_arguments)]
 fn key_row(c: &mut ChildSpawnerCommands, font: &Option<Handle<Font>>, scope: &Option<String>, name: &str, names: &[String], target: Target, waiting: Option<&Target>, set_here: bool, set_global: bool, pad: Option<String>) {
@@ -626,6 +699,22 @@ mod tests {
         assert!(!parsed.speed_enabled(Some("ADGE")));
         assert_eq!(parsed.fast_speed(None), 300);
         assert_eq!(OptionsFile::parse("n'importe = = quoi"), OptionsFile::default());
+    }
+
+    #[test]
+    fn launch_line() {
+        let o = parse_launch("-intro --MUTE -lang fr");
+        assert!(o.skip_intro && o.mute && o.unknown.is_empty());
+        assert_eq!(o.language, Some(Some(2)));
+        let o = parse_launch("-skipintro -lang=game -fps60 intro");
+        assert!(o.skip_intro && !o.mute);
+        assert_eq!(o.language, Some(None));
+        assert_eq!(o.unknown, vec!["-fps60".to_string(), "intro".to_string()]);
+        assert_eq!(parse_launch("-lang xx").unknown, vec!["-lang xx".to_string()]);
+        let o = parse_launch("-lang -intro");
+        assert!(o.skip_intro);
+        assert_eq!(o.unknown, vec!["-lang".to_string()]);
+        assert_eq!(parse_launch(""), LaunchOptions::default());
     }
 
     #[test]

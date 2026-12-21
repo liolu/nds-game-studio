@@ -1110,7 +1110,8 @@ fn launch(commands: &mut Commands, images: &mut Assets<Image>, code: &str, rom: 
     if let Some(language) = crate::game_options::ds_language(code) {
         command.arg("--ds-lang").arg(language.to_string());
     }
-    if std::env::var_os("NDSGS_NATIVE_MUTE").is_some() {
+    // Options de lancement de l'onglet Jouer : -intro passe par write_plugins, -lang par ds_language
+    if std::env::var_os("NDSGS_NATIVE_MUTE").is_some() || crate::game_options::launch_options(code).mute {
         command.arg("--mute");
     }
     #[cfg(windows)]

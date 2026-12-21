@@ -1246,13 +1246,15 @@ fn rom_sha1(rom: &Path) -> Option<String> {
 /// Le module vérifie l'interface, le jeu et la machine, charge les mods et écrit `status.json` à côté. Le launcher refuse lui-même
 /// ce qu'il est seul à savoir : la rom (SHA-1).
 pub fn write_plugins(code: &str, rom: &Path) -> Option<PathBuf> {
-    if !mods::this_run_has_mods(code) {
+    let modded = mods::this_run_has_mods(code);
+    let forced = forced_by_launch(code);
+    if !modded && forced.is_empty() {
         return None;
     }
     let dir = mods::mod_dir(code);
     let values = load_values(&dir);
     let mut entries = Vec::new();
-    for entry in load_state(&dir).packs.into_iter().filter(|p| p.enabled) {
+    for entry in load_state(&dir).packs.into_iter().filter(|p| (modded && p.enabled) || forced.contains(&p.id)) {
         let manifest = pack_manifest(&dir, &entry.id);
         if !manifest.runs_code() {
             continue;
@@ -1298,6 +1300,35 @@ pub fn write_plugins(code: &str, rom: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Le mod du dépôt de base que charge l'option de lancement `-intro`.
+pub const SKIP_INTRO: &str = "skip-intro";
+
+/// Les mods que les options de lancement chargent pour cette partie, même coupés ou en jouant aux originaux : ceux
+/// qui sont installés pour ce jeu.
+fn forced_by_launch(code: &str) -> Vec<String> {
+    if !crate::game_options::launch_options(code).skip_intro {
+        return Vec::new();
+    }
+    let dir = mods::mod_dir(code);
+    load_state(&dir).packs.into_iter().filter(|p| p.id == SKIP_INTRO && packs_dir(&dir).join(&p.id).is_dir()).map(|p| p.id).collect()
+}
+
+/// Pourquoi `-intro` ne fera rien pour ce jeu, ou rien s'il marche (ou n'est pas demandé).
+pub fn skip_intro_problem(code: &str) -> Option<String> {
+    if !crate::game_options::launch_options(code).skip_intro {
+        return None;
+    }
+    let dir = mods::mod_dir(code);
+    if !forced_by_launch(code).iter().any(|id| id == SKIP_INTRO) {
+        return Some(tr("-intro: the Skip intro mod is not installed for this game (Modding tab, base mods). Without it the intro plays.", "-intro : le mod Passer l'intro n'est pas installe pour ce jeu (onglet Moding, mods de base). Sans lui, l'intro passe.").to_string());
+    }
+    let manifest = pack_manifest(&dir, SKIP_INTRO);
+    if !manifest.games.is_empty() && !manifest.games.codes().iter().any(|c| c.eq_ignore_ascii_case(code)) {
+        return Some(t!("-intro: the Skip intro mod does not know this game yet (it knows {}).", "-intro : le mod Passer l'intro ne connait pas encore ce jeu (il connait {}).", manifest.games.codes().join(", ")));
+    }
+    None
+}
+
 /// Les instructions que les mods actifs accrochent dans ce jeu (`"instruction_hooks"`) : le module est généré avec elles.
 pub fn instruction_hooks(code: &str) -> Vec<String> {
     if !mods::this_run_has_mods(code) {
@@ -1322,11 +1353,13 @@ pub fn instruction_hooks(code: &str) -> Vec<String> {
 
 /// Les mods actifs qui touchent à la sauvegarde (`"save": "separate"`) : elle est alors séparée, une par ensemble de mods.
 pub fn separate_save(code: &str) -> Option<String> {
-    if !mods::this_run_has_mods(code) {
+    let modded = mods::this_run_has_mods(code);
+    let forced = forced_by_launch(code);
+    if !modded && forced.is_empty() {
         return None;
     }
     let dir = mods::mod_dir(code);
-    let mut ids: Vec<String> = load_state(&dir).packs.into_iter().filter(|p| p.enabled && pack_manifest(&dir, &p.id).save == "separate").map(|p| p.id).collect();
+    let mut ids: Vec<String> = load_state(&dir).packs.into_iter().filter(|p| ((modded && p.enabled) || forced.contains(&p.id)) && pack_manifest(&dir, &p.id).save == "separate").map(|p| p.id).collect();
     ids.sort();
     (!ids.is_empty()).then(|| ids.join("+"))
 }

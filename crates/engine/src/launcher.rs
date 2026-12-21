@@ -176,6 +176,8 @@ struct Launcher {
     dragging: Option<String>,
     /// Ce qu'on tape là est l'adresse de l'hôte d'une partie en réseau.
     typing_host: bool,
+    /// Ce qu'on tape là est la ligne d'options de lancement du jeu ouvert (`-intro`...).
+    typing_launch: bool,
     /// Ce qu'on tape là est un réglage texte d'un mod : (mod, clé).
     typing_setting: Option<(String, String)>,
     /// Le réglage d'un mod attend une touche : (mod, clé).
@@ -906,6 +908,7 @@ fn type_mod_link(mut typed: MessageReader<KeyboardInput>, mut lau: ResMut<Launch
             Key::Escape => {
                 lau.mod_link = None;
                 lau.typing_host = false;
+                lau.typing_launch = false;
                 lau.typing_setting = None;
             }
             Key::Backspace => {
@@ -1118,6 +1121,13 @@ fn send_mod_link(lau: &mut Launcher) {
     if let Some((id, key)) = lau.typing_setting.take() {
         if let (Some((code, _)), Some(value)) = (game, lau.mod_link.take()) {
             crate::mod_packs::set_setting(&code, &id, &key, serde_json::Value::from(value));
+        }
+        lau.dirty = true;
+        return;
+    }
+    if std::mem::take(&mut lau.typing_launch) {
+        if let (Some((code, _)), Some(line)) = (game, lau.mod_link.take()) {
+            crate::game_options::set_launch(&code, &line);
         }
         lau.dirty = true;
         return;
@@ -2276,8 +2286,8 @@ fn spawn_game(main: &mut ChildSpawnerCommands, lau: &Launcher, rom: &Rom, regist
     .with_children(|zone| {
         let beside = COVER + 20.0;
         let (top, rest): (Top, Rest) = match lau.tab {
-            Tab::Play => play_tab(rom, registry),
-            Tab::Modding => modding_tab(rom, registry, ModInput { link: lau.mod_link.clone(), typing_host: lau.typing_host, typing_setting: lau.typing_setting.clone(), binding: lau.binding.clone() }),
+            Tab::Play => play_tab(rom, registry, lau.mod_link.clone().filter(|_| lau.typing_launch)),
+            Tab::Modding => modding_tab(rom, registry, ModInput { link: lau.mod_link.clone().filter(|_| !lau.typing_launch), typing_host: lau.typing_host, typing_setting: lau.typing_setting.clone(), binding: lau.binding.clone() }),
             Tab::Description => description_tab(lau, rom),
             Tab::Settings => settings_tab(lau, rom, registry),
         };
@@ -2380,7 +2390,7 @@ fn play_version_button(parent: &mut ChildSpawnerCommands, font: &Fonts, label: &
         .with_child(text(font, label.to_string(), 15.0, TEXT));
 }
 
-fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
+fn play_tab(rom: &Rom, registry: &GameRegistry, launch_typed: Option<String>) -> (Top, Rest) {
     let native = native_game(registry, &rom.info.code);
     let experimental = native.is_some() && crate::native_game::is_experimental(&rom.info.code);
     let code = rom.info.code.clone();
@@ -2513,6 +2523,9 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
                     row.spawn(text(font, line, 14.0, if on { TEXT } else { DIM }));
                 });
             }
+            if native.is_some() {
+                spawn_launch_options(t, font, &code_for_state, &launch_typed);
+            }
             t.spawn(text(font, summary, 14.0, DIM));
         }),
         Box::new(move |r, font| {
@@ -2528,6 +2541,44 @@ fn play_tab(rom: &Rom, registry: &GameRegistry) -> (Top, Rest) {
             }
         }),
     )
+}
+
+/// La barre des options de lancement (façon Steam) : un clic pour taper, Entrée garde, Échap annule.
+fn spawn_launch_options(t: &mut ChildSpawnerCommands, font: &Fonts, code: &str, typed: &Option<String>) {
+    let saved = crate::game_options::get().launch_line(Some(code));
+    t.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(10), ..default() }).with_children(|row| {
+        row.spawn(text(font, tr("Launch options", "Options de lancement"), 14.0, TEXT));
+        let shown = match typed {
+            Some(typed) => format!("{typed}_"),
+            None if saved.is_empty() => tr("none (click to type, e.g. -intro)", "aucune (cliquez pour taper, ex. -intro)").to_string(),
+            None => saved.clone(),
+        };
+        let (normal, hover) = if typed.is_some() { (ITEM_ON, ITEM_ON) } else { (ITEM, ITEM_HOVER) };
+        button(row, Node { min_width: px(320), justify_content: JustifyContent::FlexStart, ..button_node() }, normal, hover)
+            .observe(move |_: On<Activate>, mut lau: ResMut<Launcher>| {
+                if lau.mod_link.is_none() {
+                    lau.mod_link = Some(saved.clone());
+                    lau.typing_launch = true;
+                    lau.dirty = true;
+                }
+            })
+            .with_child(text(font, shown, 14.0, if typed.is_some() || !crate::game_options::get().launch_line(Some(code)).is_empty() { TEXT } else { DIM }));
+        if typed.is_some() {
+            button(row, button_node(), PLAY, PLAY_HOVER).observe(|_: On<Activate>, mut lau: ResMut<Launcher>| send_mod_link(&mut lau)).with_child(text(font, tr("OK", "OK"), 14.0, TEXT));
+        }
+    });
+    if typed.is_some() {
+        let help: Vec<String> = crate::game_options::LAUNCH_HELP.iter().map(|(option, en, fr)| format!("{option} : {}", tr(en, fr))).collect();
+        t.spawn(text(font, help.join("   "), 13.0, DIM));
+        return;
+    }
+    let options = crate::game_options::launch_options(code);
+    if !options.unknown.is_empty() {
+        t.spawn(text(font, t!("Unknown launch options, ignored: {}", "Options de lancement inconnues, ignorees : {}", options.unknown.join(" ")), 13.0, GOLD));
+    }
+    if let Some(problem) = crate::mod_packs::skip_intro_problem(code) {
+        t.spawn(text(font, problem, 13.0, GOLD));
+    }
 }
 
 /// Lignes du journal montrées : le cadre garde les dernières en bas, les plus anciennes sortent par le haut.
