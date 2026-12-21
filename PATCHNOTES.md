@@ -5,6 +5,19 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ## Pas encore publié
 
+### Ajouts
+
+- **Options de lancement, comme sur Steam** : l'onglet Jouer d'un jeu natif a une barre où l'on tape des options,
+  gardées pour ce jeu. Un clic pour taper, Entrée ou OK garde, Échap annule ; une ligne vide les retire.
+  - `-intro` : le jeu démarre sur son menu. L'option charge le mod Passer l'intro (`skip-intro`, mods de base) pour
+    cette partie, même s'il est coupé dans l'onglet Moding ou si l'on joue aux originaux. Si le mod n'est pas
+    installé pour ce jeu, ou ne connaît pas encore ce jeu, la page le dit sous la barre.
+  - `-mute` : pas de son.
+  - `-lang xx` : langue de la console pour ce jeu (`en`, `fr`, `de`, `it`, `es`, `ja`, `game`), avant le réglage
+    de l'onglet Parametres.
+  - Un ou deux tirets, majuscules ou non (`--Intro`, `-skipintro` marchent aussi). Une option inconnue est montrée
+    sous la barre et ignorée : la ligne ne devient jamais la ligne de commande du module.
+
 ### Changements
 
 - CI du SDK des mods : le modèle se compile de nouveau sous Windows. Le runner Windows de GitHub n'a plus
