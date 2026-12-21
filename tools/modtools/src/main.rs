@@ -14,6 +14,7 @@
 
 mod compress;
 mod container;
+mod homtext;
 mod images;
 mod media;
 mod model;
