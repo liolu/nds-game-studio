@@ -16,6 +16,9 @@ use std::collections::{BTreeMap, HashMap};
 
 const BRANCHES: [(&str, [usize; 2]); 3] = [("interface", [4, 2]), ("messages", [4, 3]), ("scenes", [8, 1])];
 const ENGLISH: usize = 1;
+/// Les emplacements des langues, ceux de la langue de la console DS : un dossier `fr/`, `de/`... à côté des banques
+/// ne change que l'emplacement de sa langue. La version européenne fixe la sienne à l'anglais : le mod langue la remet.
+pub const LANGUAGES: [(&str, usize); 6] = [("ja", 0), ("en", 1), ("fr", 2), ("de", 3), ("it", 4), ("es", 5)];
 const NEW_LINE: u8 = 0xE0;
 
 fn rd(d: &[u8], at: usize) -> Option<usize> {
@@ -244,21 +247,47 @@ pub fn export(d: &[u8]) -> Vec<(String, String)> {
 }
 
 /// L'archive avec ces textes (chemin de banque -> contenu du `.txt`) : chaque branche touchée est recopiée à la fin, ses 7 langues dessus.
+/// `files` : `<branche>/<banque>` remplace l'anglais pour toutes les langues ; `<langue>/<branche>/<banque>` ne vaut que
+/// pour l'emplacement de cette langue (`LANGUAGES`).
 pub fn import(d: &[u8], files: &BTreeMap<String, String>) -> Result<Vec<u8>, String> {
     let font = font();
     let mut d = d.to_vec();
-    for (name, branch) in BRANCHES {
-        if !files.keys().any(|f| f.starts_with(&format!("{name}/"))) {
-            continue;
+    let mut by_language: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
+    let mut common = BTreeMap::new();
+    for (name, text) in files {
+        match name.split_once('/').filter(|(head, _)| LANGUAGES.iter().any(|(code, _)| code == head)) {
+            Some((code, rest)) => {
+                let code = LANGUAGES.iter().find(|(c, _)| *c == code).map(|(c, _)| *c).unwrap_or_default();
+                by_language.entry(code).or_default().insert(rest.to_string(), text.clone());
+            }
+            None => {
+                common.insert(name.clone(), text.clone());
+            }
         }
+    }
+    let touches = |set: &BTreeMap<String, String>, name: &str| set.keys().any(|f| f.starts_with(&format!("{name}/")));
+    for (name, branch) in BRANCHES {
         let lang_node = node_at(&d, &branch).ok_or("skana.dat inattendu")?;
-        let root = child(&d, lang_node, ENGLISH).ok_or("skana.dat inattendu")?;
-        let mut done = HashMap::new();
-        let new_root = copy(&mut d, root, &mut Vec::new(), name, files, &font, &mut done, 0)?.0;
         let languages = rd(&d, lang_node).ok_or("skana.dat inattendu")?;
-        for lang in 0..languages {
+        let old_root = child(&d, lang_node, ENGLISH).ok_or("skana.dat inattendu")?;
+        let mut root = old_root;
+        if touches(&common, name) {
+            root = copy(&mut d, old_root, &mut Vec::new(), name, &common, &font, &mut HashMap::new(), 0)?.0;
+            for lang in 0..languages {
+                if child(&d, lang_node, lang) == Some(old_root) {
+                    let at = lang_node + 4 + 4 * lang;
+                    d[at..at + 4].copy_from_slice(&(root as u32).to_le_bytes());
+                }
+            }
+        }
+        for (code, set) in &by_language {
+            let lang = LANGUAGES.iter().find(|(c, _)| c == code).map_or(usize::MAX, |(_, n)| *n);
+            if lang >= languages || !touches(set, name) {
+                continue;
+            }
+            let own = copy(&mut d, root, &mut Vec::new(), name, set, &font, &mut HashMap::new(), 0)?.0;
             let at = lang_node + 4 + 4 * lang;
-            d[at..at + 4].copy_from_slice(&(new_root as u32).to_le_bytes());
+            d[at..at + 4].copy_from_slice(&(own as u32).to_le_bytes());
         }
     }
     Ok(d)
@@ -339,7 +368,7 @@ mod tests {
             let bank_at = d.len();
             d.extend(&bank);
             langs.push(d.len());
-            for w in [2, bank_at, bank_at, bank_at + bank.len()] {
+            for w in [7, bank_at, bank_at, bank_at, bank_at, bank_at, bank_at, bank_at, bank_at + bank.len()] {
                 d.extend((w as u32).to_le_bytes());
             }
         }
@@ -372,5 +401,28 @@ mod tests {
         assert_eq!(&out[..0x40], &d[..0x40], "le haut de l'archive ne bouge pas");
         assert_eq!(out.len() > d.len(), true);
         assert!(import(&d, &BTreeMap::from([("scenes/00.txt".to_string(), "0\t«\n".to_string())])).is_err());
+    }
+
+    #[test]
+    fn a_language_folder_changes_only_its_language() {
+        let d = archive();
+        let mut new = BTreeMap::new();
+        new.insert("scenes/00.txt".to_string(), "0\tBonjour\n".to_string());
+        new.insert("de/scenes/00.txt".to_string(), "0\tGuten Tag\n".to_string());
+        let out = import(&d, &new).unwrap();
+        let (_, branch) = BRANCHES.iter().find(|(n, _)| *n == "scenes").unwrap();
+        let lang_node = node_at(&out, branch).unwrap();
+        let first = |lang: usize| {
+            let mut node = child(&out, lang_node, lang).unwrap();
+            while !is_bank(&out, node) {
+                node = child(&out, node, 0).unwrap();
+            }
+            decode(&font(), &read_bank(&out, node).unwrap().0[0])
+        };
+        assert_eq!(first(ENGLISH), "Bonjour");
+        assert_eq!(first(2), "Bonjour");
+        assert_eq!(first(3), "Guten Tag");
+        let again: BTreeMap<String, String> = export(&out).into_iter().collect();
+        assert_eq!(again["scenes/00.txt"], "0\tBonjour\n2\t{EC} World{E2}\n");
     }
 }

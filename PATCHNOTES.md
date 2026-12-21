@@ -21,8 +21,10 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 - **Outil de mod (version 6) : les textes de Heroes of Mana s'exportent et reviennent.** Ils étaient rangés dans
   `data/skana.dat` avec les vidéos, et l'outil ne les voyait pas. Ils sortent maintenant en `.txt`
   (`fichiers/data/skana.dat.textes/`, interface, messages et scènes, une ligne par message). Au retour, les textes vont
-  à la fin de l'archive et toutes les langues du jeu les lisent. Les lettres accentuées de la police du jeu sont
-  permises. C'est ce qui permet le mod de traduction française du dépôt de mods (`mod-langue`).
+  à la fin de l'archive et toutes les langues du jeu les lisent. Un dossier de langue à côté (`skana.dat.textes/fr/`,
+  `de/`, `it/`, `es/`) ne change que l'emplacement de cette langue. Les lettres accentuées de la police du jeu sont
+  permises. C'est ce qui permet le mod de traductions du dépôt de mods (`mod-langue` : français, allemand, italien,
+  espagnol).
 
 ### Changements
 

@@ -1034,6 +1034,18 @@ fn exported_path<'a>(path: &'a str, exported: &HashSet<&str>) -> Option<&'a str>
     }
 }
 
+/// `data/skana.dat.textes/fr/interface/00.txt` : le texte exporté `data/skana.dat.textes/interface/00.txt`, pour la
+/// langue `fr` seulement (homtext). Le chemin peut, comme les autres, commencer par des dossiers en plus.
+fn language_text(path: &str, exported: &HashSet<&str>) -> Option<(String, String)> {
+    let (base, rest) = path.split_once(".textes/")?;
+    let (language, bank) = rest.split_once('/')?;
+    if !homtext::LANGUAGES.iter().any(|(code, _)| *code == language) {
+        return None;
+    }
+    let file = format!("{base}.textes/{bank}");
+    Some((exported_path(&file, exported)?.to_string(), language.to_string()))
+}
+
 /// Les dossiers des mods actifs, dans l'ordre : le dernier passe avant les autres.
 fn enabled_packs(dir: &Path) -> Vec<PathBuf> {
     #[derive(Deserialize)]
@@ -1067,6 +1079,8 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
     // Ce que les mods remplacent parmi les fichiers exportés, et le reste : au format du jeu, ou inconnu
     let mut from_packs: HashMap<String, PathBuf> = HashMap::new();
     let mut pack_natives = BTreeMap::new();
+    // Les textes d'une seule langue (`<archive>.textes/<langue>/...`, homtext) : des mods, puis les vôtres
+    let mut language_files: BTreeMap<(String, String), PathBuf> = BTreeMap::new();
     let mut report = Report::default();
     for pack in &packs {
         let name = pack.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -1079,11 +1093,24 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
                     Some(file) => {
                         from_packs.insert(file.to_string(), folder.join(&path));
                     }
+                    None if language_text(&path, &exported).is_some() => {
+                        let (file, language) = language_text(&path, &exported).unwrap_or_default();
+                        language_files.insert((file, language), folder.join(&path));
+                    }
                     None if sub == DROP_INS => {
                         pack_natives.insert(path, bytes);
                     }
                     None => report.errors.push(t!("Mod {name}: {path} matches no file of this game", "Mod {name} : {path} ne correspond a aucun fichier de ce jeu")),
                 }
+            }
+        }
+    }
+    for item in manifest.items.iter().filter(|i| matches!(i.recipe, Recipe::HomText { .. })) {
+        let Some((base, bank)) = item.file.split_once(".textes/") else { continue };
+        for (language, _) in homtext::LANGUAGES {
+            let path = root.join(format!("{base}.textes/{language}/{bank}"));
+            if path.is_file() {
+                language_files.insert((item.file.clone(), language.to_string()), path);
             }
         }
     }
@@ -1131,6 +1158,18 @@ pub fn import(rom_path: &Path, dir: &Path) -> Result<(), String> {
         match result {
             Ok(()) => report.applied.push(item.file.clone()),
             Err(e) => report.errors.push(format!("{} : {e}", item.file)),
+        }
+    }
+    for ((file, language), path) in &language_files {
+        let Some(item) = manifest.items.iter().find(|i| &i.file == file) else { continue };
+        let Recipe::HomText { bank } = &item.recipe else { continue };
+        let read = game.at(&item.source).and_then(|source| Ok((source, std::fs::read(path).map_err(|e| e.to_string())?)));
+        match read {
+            Ok((source, lines)) => {
+                game.hom_texts.entry(source).or_default().insert(format!("{language}/{bank}"), String::from_utf8_lossy(&lines).into_owned());
+                report.applied.push(format!("{} ({language})", item.file));
+            }
+            Err(e) => report.errors.push(format!("{file} ({language}) : {e}")),
         }
     }
     for (source, texts) in std::mem::take(&mut game.hom_texts) {
