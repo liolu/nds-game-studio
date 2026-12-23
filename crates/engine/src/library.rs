@@ -138,11 +138,11 @@ pub fn read_rom_bytes(file: &str, bytes: &[u8]) -> Result<RomInfo, String> {
     Ok(parse_rom(file, Path::new(file), &bytes[..HEADER_SIZE], banner, bytes.len() as u64))
 }
 
-/// Lit l'en-tête d'une rom DS (le reste du fichier n'est pas lu). Erreur si ce n'est pas une rom.
-pub fn read_rom(path: &Path) -> Result<RomInfo, String> {
+/// L'en-tête d'une rom DS, suivi de sa bannière si elle en a une (le reste du fichier n'est pas lu). Erreur si ce n'est pas
+/// une rom.
+pub fn read_head(path: &Path) -> Result<Vec<u8>, String> {
     let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut file = File::open(path).map_err(|e| format!("{file_name} : {e}"))?;
-    let size = file.metadata().map_err(|e| format!("{file_name} : {e}"))?.len();
     let mut header = [0u8; HEADER_SIZE];
     file.read_exact(&mut header).map_err(|_| t!("{file_name}: not a DS rom (too small)", "{file_name} : pas une rom DS (trop petit)"))?;
     if le16(&header, 0x15C) != LOGO_CRC {
@@ -151,7 +151,28 @@ pub fn read_rom(path: &Path) -> Result<RomInfo, String> {
     let banner_at = u64::from(le32(&header, 0x68));
     let mut banner = vec![0u8; BANNER_SIZE];
     let has_banner = banner_at != 0 && file.seek(SeekFrom::Start(banner_at)).is_ok() && file.read_exact(&mut banner).is_ok();
-    Ok(parse_rom(&file_name, path, &header, has_banner.then_some(banner.as_slice()), size))
+    let mut head = header.to_vec();
+    if has_banner {
+        head.extend(banner);
+    }
+    Ok(head)
+}
+
+pub fn is_head(bytes: &[u8]) -> bool {
+    bytes.len() == HEADER_SIZE || bytes.len() == HEADER_SIZE + BANNER_SIZE
+}
+
+/// La rom d'après ce que `read_head` a rendu.
+pub fn rom_from_head(file: &str, path: &Path, head: &[u8], size: u64) -> RomInfo {
+    let (header, banner) = head.split_at(HEADER_SIZE);
+    parse_rom(file, path, header, (!banner.is_empty()).then_some(banner), size)
+}
+
+pub fn read_rom(path: &Path) -> Result<RomInfo, String> {
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let head = read_head(path)?;
+    let size = path.metadata().map_err(|e| format!("{file_name} : {e}"))?.len();
+    Ok(rom_from_head(&file_name, path, &head, size))
 }
 
 /// Le dossier `rom` à côté de l'exécutable (le launcher et le studio sont dans le même dossier).
@@ -167,7 +188,20 @@ fn has_rom_extension(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("nds") || e.eq_ignore_ascii_case("dsi"))
 }
 
-fn walk(dir: &Path, prefix: &str, stamp: &mut Vec<(String, u64)>) {
+/// Un fichier du dossier des roms, ou un sous-dossier (`nom/`, 0, 0).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RomFile {
+    pub name: String,
+    pub size: u64,
+    /// Date de modification, en nanosecondes ; 0 si le système ne la donne pas.
+    pub modified: u64,
+}
+
+fn modified_of(meta: &std::fs::Metadata) -> u64 {
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
+}
+
+fn walk(dir: &Path, prefix: &str, files: &mut Vec<RomFile>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -176,21 +210,36 @@ fn walk(dir: &Path, prefix: &str, stamp: &mut Vec<(String, u64)>) {
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
             if !name.starts_with('.') {
                 let folder = format!("{relative}/");
-                walk(&entry.path(), &folder, stamp);
-                stamp.push((folder, 0));
+                walk(&entry.path(), &folder, files);
+                files.push(RomFile { name: folder, size: 0, modified: 0 });
             }
         } else if has_rom_extension(&entry.path()) {
-            stamp.push((relative, entry.metadata().map_or(0, |m| m.len())));
+            let (size, modified) = entry.metadata().map_or((0, 0), |m| (m.len(), modified_of(&m)));
+            files.push(RomFile { name: relative, size, modified });
         }
     }
 }
 
 /// Ce qui change quand le dossier change : les roms (chemin relatif, taille) et les sous-dossiers (`nom/`, 0), triés.
 pub fn folder_stamp(dir: &Path) -> Vec<(String, u64)> {
-    let mut stamp = Vec::new();
-    walk(dir, "", &mut stamp);
-    stamp.sort();
-    stamp
+    stamp_of(&folder_files(dir))
+}
+
+pub fn stamp_of(files: &[RomFile]) -> Vec<(String, u64)> {
+    files.iter().map(|f| (f.name.clone(), f.size)).collect()
+}
+
+/// Les roms (sans les lire) et les sous-dossiers, triés.
+pub fn folder_files(dir: &Path) -> Vec<RomFile> {
+    let mut files = Vec::new();
+    walk(dir, "", &mut files);
+    files.sort();
+    files
+}
+
+/// Les roms seules.
+pub fn rom_files(files: &[RomFile]) -> Vec<RomFile> {
+    files.iter().filter(|f| !f.name.ends_with('/')).cloned().collect()
 }
 
 /// Les sous-dossiers, chemins relatifs sans `/` à la fin.
@@ -309,8 +358,9 @@ pub fn same_copy(a: &RomInfo, b: &RomInfo) -> bool {
 }
 
 fn same_samples(a: &Path, b: &Path, size: u64) -> std::io::Result<bool> {
-    const SAMPLES: u64 = 64;
-    const SAMPLE: usize = 0x4000;
+    // Peu de morceaux : chacun coûte un déplacement de tête sur un disque dur
+    const SAMPLES: u64 = 16;
+    const SAMPLE: usize = 0x10000;
     let (mut a, mut b) = (File::open(a)?, File::open(b)?);
     let (mut from_a, mut from_b) = (Vec::with_capacity(SAMPLE), Vec::with_capacity(SAMPLE));
     for i in 0..SAMPLES {
@@ -606,6 +656,9 @@ impl LibraryPrefs {
 }
 
 #[cfg(test)]
+pub(crate) use tests::fake_rom;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -629,7 +682,7 @@ mod tests {
     }
 
     /// Une petite rom : en-tête + bannière (titre anglais et français, icône).
-    fn fake_rom(title_fr: &str) -> Vec<u8> {
+    pub(crate) fn fake_rom(title_fr: &str) -> Vec<u8> {
         let mut rom = vec![0u8; 0x1000];
         rom[0..4].copy_from_slice(b"TEST");
         rom[0x0C..0x10].copy_from_slice(b"ABCP");

@@ -96,6 +96,29 @@ pub fn load(code: &str) -> Option<(u32, u32, Vec<u8>)> {
     Some((image.width(), image.height(), image.into_raw()))
 }
 
+/// Une jaquette décodée ; `None` si elle n'a pas été téléchargée.
+pub type Decoded = (String, Option<(u32, u32, Vec<u8>)>);
+
+/// Lit et décode ces jaquettes dans des fils à part, dans l'ordre donné. Le canal est court : les images attendent le
+/// launcher au lieu de remplir la mémoire. Il se ferme quand tout est rendu ; le laisser tomber arrête les fils.
+pub fn load_all(codes: Vec<String>) -> std::sync::mpsc::Receiver<Decoded> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(32);
+    let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(codes)));
+    for _ in 0..THREADS {
+        let (queue, sender) = (queue.clone(), sender.clone());
+        std::thread::spawn(move || {
+            loop {
+                let Some(code) = queue.lock().unwrap().pop_front() else { break };
+                let image = load(&code);
+                if sender.send((code, image)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    receiver
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,6 +16,10 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   trois zones.
 - **Une rom rangée deux fois ne compte plus que pour une zone** sur la page d'un jeu : même nom, même taille, même
   contenu, par exemple dans un dossier trié et dans la collection complète. Une rom modifiée garde son bouton.
+- **Le launcher s'ouvre tout de suite, même avec des milliers de roms.** Il relisait chaque rom et chaque jaquette à
+  chaque ouverture, fenêtre figée (jusqu'à plusieurs minutes sur un disque dur). Ce qu'il a lu est maintenant gardé dans
+  `roms.cache` (dossier des données) : seules les roms nouvelles ou changées sont relues. La première lecture et les
+  jaquettes se font en arrière-plan, avec l'avancement en bas de la fenêtre.
 - **Options de lancement, comme sur Steam** : l'onglet Jouer d'un jeu natif a une barre où l'on tape des options,
   gardées pour ce jeu. Un clic pour taper, Entrée ou OK garde, Échap annule ; une ligne vide les retire.
   - `-intro` : le jeu démarre sur son menu. L'option charge le mod Passer l'intro (`skip-intro`, mods de base) pour

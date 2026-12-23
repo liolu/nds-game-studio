@@ -26,6 +26,7 @@ pub mod input;
 pub mod jukebox;
 pub mod launcher;
 pub mod library;
+mod rom_cache;
 pub mod link;
 pub mod logfile;
 pub mod mod_packs;

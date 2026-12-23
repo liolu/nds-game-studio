@@ -46,6 +46,7 @@ use jukebox_page::{jukebox_progress, open_jukebox, poll_jukebox, spawn_jukebox, 
 use crate::game_meta::{self, GameMeta, MetaDb};
 use crate::library::{self, Imported, LibraryPrefs, LibraryView, RomInfo, SortCell, SortKey};
 use crate::options::ToggleOptions;
+use crate::rom_cache::{self, RomCache};
 use crate::saves_page::format_size;
 use crate::screens::{DisplayCamera, DsScreens};
 use crate::studio::{ActiveGame, ActiveRom, AutoStart, GameRegistry, StudioFooter, StudioState};
@@ -122,6 +123,19 @@ struct Rom {
 #[derive(Resource, Default)]
 struct Launcher {
     roms: Vec<Rom>,
+    /// Ce qu'on sait déjà des roms, et les fils qui lisent les autres (`rom_cache`).
+    rom_cache: RomCache,
+    /// Les roms du dossier au dernier passage.
+    files: Vec<library::RomFile>,
+    reading: Option<Arc<Mutex<rom_cache::Reading>>>,
+    /// Quand montrer les roms lues depuis la dernière fois.
+    reading_shown: f64,
+    /// Jaquettes en cours de décodage, combien sont arrivées, et s'il en reste à demander.
+    art_job: Option<Mutex<std::sync::mpsc::Receiver<crate::covers::Decoded>>>,
+    art_done: usize,
+    art_wanted: bool,
+    /// Jeux dont la jaquette n'est pas sur le disque.
+    cover_missing: std::collections::HashSet<String>,
     cover_job: Option<Arc<Mutex<crate::covers::Progress>>>,
     /// Codes déjà demandés depuis le démarrage : un jeu absent de GameTDB n'est pas redemandé à chaque image.
     cover_asked: std::collections::HashSet<String>,
@@ -371,11 +385,11 @@ impl Plugin for LauncherPlugin {
         app.init_resource::<Launcher>()
             .add_systems(Startup, setup)
             .add_systems(OnEnter(StudioState::Menu), spawn_launcher.before(crate::studio::auto_start))
-            .add_systems(Update, (take_drops, poll_picker, poll_copies, poll_disk, back_key, drag_game, type_folder_name, type_mod_link, bind_mod_key, type_search, type_tag, type_playlist_name, leave_search, expire_confirm, log_clicks, rebuild, show_status).chain().run_if(in_state(StudioState::Menu)))
+            .add_systems(Update, (take_drops, poll_picker, (poll_copies, poll_disk, poll_reading).chain(), back_key, drag_game, type_folder_name, type_mod_link, bind_mod_key, type_search, type_tag, type_playlist_name, leave_search, expire_confirm, log_clicks, rebuild, show_status).chain().run_if(in_state(StudioState::Menu)))
             .add_systems(Update, (activity_visibility, activity_now, activity_decomp, activity_history, note_update, poll_mods, poll_compat, sync_jukebox, poll_jukebox, jukebox_progress, poll_game_options, prep_log).run_if(in_state(StudioState::Menu)))
             .add_systems(Update, (wheel, (looks, drop_looks).chain(), view_choice_looks, lang_choice_looks, base_mods_looks, version_text, redo_on_language))
             .init_resource::<UpdateOffer>()
-            .add_systems(Update, (poll_covers, poll_meta, cover_choice_looks, prepare_games, update_banner.run_if(in_state(StudioState::Menu))));
+            .add_systems(Update, (poll_art, poll_covers, poll_meta, cover_choice_looks, prepare_games, update_banner.run_if(in_state(StudioState::Menu))));
     }
 }
 
@@ -471,8 +485,9 @@ fn spawn_launcher(mut commands: Commands, mut lau: ResMut<Launcher>, mut images:
     let Some((camera, _)) = cameras.iter().find(|(_, d)| d.0 == screens.main_window()) else { return };
     let font = lau.font.clone();
     reload_roms(&mut lau, &mut images);
-    let progress: Vec<(String, f32)> = lau.roms.iter().filter_map(|r| Some((r.info.code.clone(), crate::native_game::game_state(&r.info.code)?.code?))).collect();
-    activity::compare_progress(&progress);
+    if lau.reading.is_none() {
+        compare_progress(&lau);
+    }
     let mut content = None;
     commands
         .spawn((
@@ -511,22 +526,163 @@ fn spawn_launcher(mut commands: Commands, mut lau: ResMut<Launcher>, mut images:
     info!("launcher ouvert : {} {}, {} roms dans {}", std::env::consts::OS, std::env::consts::ARCH, lau.roms.len(), library::rom_dir().display());
 }
 
+fn compare_progress(lau: &Launcher) {
+    let progress: Vec<(String, f32)> = lau.roms.iter().filter_map(|r| Some((r.info.code.clone(), crate::native_game::game_state(&r.info.code)?.code?))).collect();
+    activity::compare_progress(&progress);
+}
+
+/// Au-delà, les roms jamais lues le sont dans des fils à part (`poll_reading`) ; en dessous, une rom qu'on vient d'ajouter ou
+/// de ranger est là tout de suite.
+const READ_NOW: usize = 32;
+
 fn reload_roms(lau: &mut Launcher, images: &mut Assets<Image>) {
     let dir = library::rom_dir();
-    lau.stamp = library::folder_stamp(&dir);
+    let files = library::folder_files(&dir);
+    lau.stamp = library::stamp_of(&files);
     lau.folders = library::folders_in(&lau.stamp);
-    info!("roms relues : {:?}", lau.stamp);
-    lau.roms = library::scan_roms(&dir)
+    lau.files = library::rom_files(&files);
+    lau.rom_cache.open(&dir);
+    show_roms(lau, images);
+}
+
+/// Refait la liste des jeux d'après `files`, et lit les roms pas encore connues.
+fn show_roms(lau: &mut Launcher, images: &mut Assets<Image>) {
+    let files = std::mem::take(&mut lau.files);
+    let missing = lau.rom_cache.missing(&files);
+    info!("dossier des roms : {} fichiers, {} a lire", files.len(), missing.len());
+    if missing.len() > READ_NOW {
+        if lau.reading.is_none() {
+            lau.reading = Some(rom_cache::start(&library::rom_dir(), missing));
+        }
+    } else if !missing.is_empty() {
+        lau.rom_cache.read_now(missing);
+        lau.rom_cache.store(&files);
+    }
+    // Les images déjà chargées resservent
+    let mut icons = std::collections::HashMap::new();
+    let mut arts = std::collections::HashMap::new();
+    for rom in std::mem::take(&mut lau.roms) {
+        if let Some(art) = rom.art {
+            arts.insert(rom.info.code.clone(), art);
+        }
+        if let Some(icon) = rom.icon {
+            icons.insert(rom.info.icon, icon);
+        }
+    }
+    lau.roms = lau
+        .rom_cache
+        .roms(&files)
         .into_iter()
         .map(|info| {
-            let icon = (!info.icon.is_empty()).then(|| images.add(rgba_image(32, 32, info.icon.clone(), ImageSampler::nearest())));
+            let icon = (!info.icon.is_empty())
+                .then(|| icons.entry(info.icon.clone()).or_insert_with(|| images.add(rgba_image(32, 32, info.icon.clone(), ImageSampler::nearest()))).clone());
             let [r, g, b] = info.average_color();
-            let art = if lau.prefs.covers { load_art(&info.code, images) } else { None };
+            let art = arts.get(&info.code).cloned();
             let meta = lau.meta.lookup(&info.code);
             Rom { info, icon, art, tint: Color::srgb(r * 0.45, g * 0.45, b * 0.45), meta }
         })
         .collect();
+    lau.files = files;
+    lau.art_wanted = true;
     lau.dirty = true;
+}
+
+/// Montre les roms lues dans les fils à part : par paquets, et à la fin.
+fn poll_reading(mut lau: ResMut<Launcher>, mut images: ResMut<Assets<Image>>, time: Res<Time<Real>>) {
+    const SHOW_EVERY: f64 = 5.0;
+    let Some(job) = lau.reading.clone() else { return };
+    let now = time.elapsed_secs_f64();
+    let (arrived, done, total) = {
+        let mut p = job.lock().unwrap();
+        let ready = p.done == p.total || now >= lau.reading_shown + SHOW_EVERY;
+        (if ready { std::mem::take(&mut p.arrived) } else { Vec::new() }, p.done, p.total)
+    };
+    lau.status = t!("Reading your games: {done} of {total} (only the first time)", "Lecture de vos jeux : {done} sur {total} (seulement la premiere fois)");
+    lau.status_at = now;
+    let finished = done == total;
+    if arrived.is_empty() && !finished {
+        return;
+    }
+    let lau = &mut *lau;
+    lau.reading_shown = now;
+    lau.rom_cache.insert(arrived);
+    if finished {
+        lau.reading = None;
+        lau.status_at = f64::NEG_INFINITY;
+    }
+    // Sans reparcourir le dossier : le disque est déjà occupé, la fenêtre l'attendrait
+    show_roms(lau, &mut images);
+    lau.rom_cache.store(&lau.files);
+    if finished && lau.reading.is_none() {
+        info!("roms lues : {total}");
+        compare_progress(lau);
+    }
+}
+
+/// Pose les jaquettes décodées dans des fils à part. Refaire la zone coûte cher : après les premières (celles qu'on voit), à
+/// la fin, et quand celle du jeu ouvert arrive.
+fn poll_art(mut lau: ResMut<Launcher>, mut images: ResMut<Assets<Image>>) {
+    const PER_FRAME: usize = 24;
+    const FIRST: usize = 96;
+    if !lau.prefs.covers {
+        return;
+    }
+    if lau.art_job.is_none() {
+        if !lau.art_wanted {
+            return;
+        }
+        let lau = &mut *lau;
+        lau.art_wanted = false;
+        let mut asked = std::collections::HashSet::new();
+        let open = lau.open.clone();
+        let mut codes: Vec<String> = Vec::new();
+        for rom in lau.roms.iter().filter(|r| r.art.is_none() && !lau.cover_missing.contains(&r.info.code)) {
+            if asked.insert(rom.info.code.as_str()) {
+                codes.push(rom.info.code.clone());
+            }
+        }
+        if let Some(at) = open.and_then(|file| lau.roms.iter().find(|r| r.info.file == file)).and_then(|r| codes.iter().position(|c| *c == r.info.code)) {
+            codes[..=at].rotate_right(1);
+        }
+        if codes.is_empty() {
+            return;
+        }
+        lau.art_done = 0;
+        lau.art_job = Some(Mutex::new(crate::covers::load_all(codes)));
+    }
+    let lau = &mut *lau;
+    let (mut arrived, mut finished) = (Vec::new(), false);
+    if let Some(job) = &mut lau.art_job {
+        let receiver = job.get_mut().unwrap();
+        while arrived.len() < PER_FRAME {
+            match receiver.try_recv() {
+                Ok(image) => arrived.push(image),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    finished = true;
+                    break;
+                }
+            }
+        }
+    }
+    let before = lau.art_done;
+    lau.art_done += arrived.len();
+    for (code, image) in arrived {
+        let Some((width, height, pixels)) = image else {
+            lau.cover_missing.insert(code);
+            continue;
+        };
+        let art = (images.add(rgba_image(width, height, pixels, ImageSampler::linear())), width as f32 / height.max(1) as f32);
+        for rom in lau.roms.iter_mut().filter(|r| r.info.code == code) {
+            rom.art = Some(art.clone());
+            lau.dirty |= lau.open.as_deref() == Some(rom.info.file.as_str());
+        }
+    }
+    if finished {
+        info!("jaquettes lues : {}", lau.art_done);
+        lau.art_job = None;
+    }
+    lau.dirty |= finished || (before < FIRST && lau.art_done >= FIRST);
 }
 
 /// Rafraîchit la page du jeu ouvert quand son état change. Rien n'est préparé tout seul (ROADMAP-MODS.md, étape 3 bis) : un module
@@ -619,11 +775,10 @@ fn load_art(code: &str, images: &mut Assets<Image>) -> Option<(Handle<Image>, f3
 
 /// Demande les jaquettes qui manquent et montre celles qui arrivent.
 fn poll_covers(mut lau: ResMut<Launcher>, mut images: ResMut<Assets<Image>>, mut status: Query<&mut Text, With<CoverStatus>>) {
-    if lau.prefs.covers && lau.cover_job.is_none() {
+    if lau.prefs.covers && lau.cover_job.is_none() && lau.art_job.is_none() {
         let asked = &lau.cover_asked;
-        let mut missing: Vec<String> = lau.roms.iter().map(|r| r.info.code.clone()).filter(|c| !asked.contains(c) && !crate::covers::path(c).exists()).collect();
+        let mut missing: Vec<String> = lau.cover_missing.iter().filter(|c| !asked.contains(*c)).cloned().collect();
         missing.sort();
-        missing.dedup();
         if !missing.is_empty() {
             lau.cover_asked.extend(missing.iter().cloned());
             lau.cover_job = Some(crate::covers::start(missing));
@@ -650,6 +805,7 @@ fn poll_covers(mut lau: ResMut<Launcher>, mut images: ResMut<Assets<Image>>, mut
         (if ready { std::mem::take(&mut p.arrived) } else { Vec::new() }, p.done, p.total, p.found)
     };
     for code in &arrived {
+        lau.cover_missing.remove(code);
         for rom in lau.roms.iter_mut().filter(|r| r.info.code == *code) {
             rom.art = load_art(code, &mut images);
         }
@@ -693,13 +849,17 @@ fn poll_meta(mut lau: ResMut<Launcher>) {
     }
 }
 
-fn set_covers(on: bool) -> impl FnMut(On<Activate>, ResMut<Launcher>, ResMut<Assets<Image>>) {
-    move |_, mut lau, mut images| {
+fn set_covers(on: bool) -> impl FnMut(On<Activate>, ResMut<Launcher>) {
+    move |_, mut lau| {
         lau.prefs.covers = on;
         lau.prefs.store();
         let lau = &mut *lau;
-        for rom in &mut lau.roms {
-            rom.art = if on { load_art(&rom.info.code, &mut images) } else { None };
+        lau.art_job = None;
+        lau.art_wanted = on;
+        if !on {
+            for rom in &mut lau.roms {
+                rom.art = None;
+            }
         }
         lau.dirty = true;
     }
@@ -830,7 +990,7 @@ fn poll_disk(mut lau: ResMut<Launcher>, mut images: ResMut<Assets<Image>>, time:
         return;
     }
     lau.next_poll = now + POLL_EVERY;
-    if lau.copying == 0 && library::folder_stamp(&library::rom_dir()) != lau.stamp {
+    if lau.copying == 0 && lau.reading.is_none() && library::folder_stamp(&library::rom_dir()) != lau.stamp {
         reload_roms(&mut lau, &mut images);
     }
 }
