@@ -2330,7 +2330,15 @@ fn spawn_variants(t: &mut ChildSpawnerCommands, lau: &Launcher, rom: &Rom) {
         let same_zone = members.iter().find(|r| game(r) == game(member) && r.info.region() == rom.info.region()).copied().unwrap_or(member);
         versions.push((game(member), same_zone));
     }
-    let zones: Vec<&Rom> = members.iter().filter(|r| game(r) == this_game).copied().collect();
+    // Une rom rangée deux fois ne fait qu'une zone : celle qui est ouverte, sinon la première
+    let mut zones: Vec<&Rom> = Vec::new();
+    for member in members.iter().filter(|r| game(r) == this_game) {
+        match zones.iter_mut().find(|z| library::same_copy(&z.info, &member.info)) {
+            Some(kept) if member.info.file == rom.info.file => *kept = member,
+            Some(_) => {}
+            None => zones.push(member),
+        }
+    }
     let tab_row = |t: &mut ChildSpawnerCommands, title: &str, items: Vec<(String, String, bool)>| {
         t.spawn(Node { height: px(VARIANT_ROW_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), overflow: Overflow::clip(), ..default() }).with_children(|row| {
             if items.len() < 2 {

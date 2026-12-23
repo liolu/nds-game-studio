@@ -11,6 +11,11 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
   novembre, et ses adresses viennent de la décompilation, maintenant à 100 %. Essayé sans fenêtre jusqu'à Strangetown ;
   le launcher prend encore la version 1 tant que la 2 n'est pas publiée. La part de code écrite en C, sur la page du
   jeu, ne compte plus plusieurs fois les overlays rangés à la même adresse.
+- **Les Sims 2 : la version japonaise (ASJJ) se joue en natif**, et la version américaine (ASJE) repart de la
+  décompilation à 100 %. Les deux sont essayées sans fenêtre jusqu'à Strangetown. La page du jeu montre 100 % pour les
+  trois zones.
+- **Une rom rangée deux fois ne compte plus que pour une zone** sur la page d'un jeu : même nom, même taille, même
+  contenu, par exemple dans un dossier trié et dans la collection complète. Une rom modifiée garde son bouton.
 - **Options de lancement, comme sur Steam** : l'onglet Jouer d'un jeu natif a une barre où l'on tape des options,
   gardées pour ce jeu. Un clic pour taper, Entrée ou OK garde, Échap annule ; une ligne vide les retire.
   - `-intro` : le jeu démarre sur son menu. L'option charge le mod Passer l'intro (`skip-intro`, mods de base) pour

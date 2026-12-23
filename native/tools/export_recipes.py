@@ -27,7 +27,7 @@ PLAYABLE = {"AJTP", "AR5E", "AL7E", "APDE", "ABCE", "AHEP", "ASJP",
             # troisieme essai, 2026-12-11 : Pokemon Noir, Pokemon Noir 2
             "IRBO", "IREO",
             # zones (versions d'autres pays) portees par zone_port.py
-            "AL7P", "AL7J", "ASJE", "APDJ", "APDP", "APDK"}
+            "AL7P", "AL7J", "ASJE", "ASJJ", "APDJ", "APDP", "APDK"}
 # Ou le jeu s'arrete a l'essai de l'utilisateur (page du jeu et « Jeux compatibles ») : (anglais, francais), sans accents
 # (polices du launcher). A enlever quand ce n'est plus vrai.
 STOPS = {

@@ -368,6 +368,7 @@
    "0x0210d4d8": "_dadd",
    "0x0210da48": "_dmul",
    "0x0210ddc4": "_dsub",
+   "0x0210f774": "_ll_udiv",
    "0x0210f780": "_ull_mod",
    "0x0210f99c": "_s32_div_f",
    "0x0210fba8": "_u32_div_f",
@@ -6288,5 +6289,64 @@
    "OSi_ThreadInfo": "0x021d3498",
    "OSi_IrqThreadQueue": "0x027e0060"
   }
+ },
+ "ASJJ": {
+  "names": {
+   "0x02000082": "Halt",
+   "0x02000236": "Sqrt",
+   "0x020003d0": "Div",
+   "0x0200043a": "CpuSet",
+   "0x02000510": "GetCRC16",
+   "0x020005d2": "CpuFastSet",
+   "0x020006bc": "WaitByLoop",
+   "0x02000718": "VBlankIntrWait",
+   "0x02000786": "IntrWait",
+   "0x02000b20": "main",
+   "0x020f9d2c": "OS_SelectThread",
+   "0x020fa22c": "OS_InitContext",
+   "0x020fa290": "OS_SaveContext",
+   "0x020fa2dc": "OS_LoadContext",
+   "0x020ffa78": "FSi_ReadRomCallback",
+   "0x02100a60": "TP_WaitBusy",
+   "0x02100a78": "TP_GetCalibratedPoint",
+   "0x02100ea8": "TP_WaitCalibratedResult",
+   "0x02100f00": "TP_RequestSamplingAsync",
+   "0x021010e8": "TP_GetUserInfo",
+   "0x02101194": "TP_Init",
+   "0x02102bfc": "RTC_GetDateTime",
+   "0x02102c40": "RTC_GetDateTimeAsync",
+   "0x02102cd0": "RTC_GetTime",
+   "0x02102d90": "RTC_GetDate",
+   "0x02102e4c": "RTC_Init",
+   "0x0210d100": "_dadd",
+   "0x0210d670": "_dmul",
+   "0x0210d9ec": "_dsub",
+   "0x0210f39c": "_ll_udiv",
+   "0x0210f3a8": "_ull_mod",
+   "0x0210f5c4": "_s32_div_f",
+   "0x0210f7d0": "_u32_div_f",
+   "0x0210ff30": "nds_eh_resume"
+  },
+  "data": {
+   "OSi_ThreadInfo": "0x02145b14",
+   "OSi_IrqThreadQueue": "0x027e0000"
+  },
+  "hooks": {
+   "0x020fba08": "nds_hook_game_halt"
+  },
+  "eh_end_catch": "0x0211033c",
+  "entries": {
+   "0x020daa8c": "0x48"
+  },
+  "merge": {
+   "0x01ff8000": "0x330"
+  },
+  "values": {
+   "nds_old_sdk": "1",
+   "nds_snd_new_ids": "1"
+  },
+  "overlays": "multi",
+  "lift_parts": 8,
+  "armcc_thumb": true
  }
 }

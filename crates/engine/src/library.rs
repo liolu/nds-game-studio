@@ -289,6 +289,43 @@ fn same_start(a: &Path, b: &Path) -> bool {
     matches!((read(a), read(b)), (Some(x), Some(y)) if x == y)
 }
 
+/// La même rom rangée deux fois (un dossier trié et la collection complète) : même nom de fichier, même taille et même
+/// contenu, lu par morceaux répartis dans tout le fichier. Une rom modifiée qui a gardé son nom reste donc à part. Gardé en
+/// mémoire : la page d'un jeu est redessinée souvent.
+pub fn same_copy(a: &RomInfo, b: &RomInfo) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<(PathBuf, PathBuf), bool>>> = Mutex::new(None);
+    if a.code != b.code || a.size != b.size || last_name(&a.file) != last_name(&b.file) {
+        return false;
+    }
+    let key = (a.path.clone(), b.path.clone());
+    if let Some(known) = SEEN.lock().unwrap().get_or_insert_default().get(&key) {
+        return *known;
+    }
+    let same = same_samples(&a.path, &b.path, a.size).unwrap_or(false);
+    SEEN.lock().unwrap().get_or_insert_default().insert(key, same);
+    same
+}
+
+fn same_samples(a: &Path, b: &Path, size: u64) -> std::io::Result<bool> {
+    const SAMPLES: u64 = 64;
+    const SAMPLE: usize = 0x4000;
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    let (mut from_a, mut from_b) = (Vec::with_capacity(SAMPLE), Vec::with_capacity(SAMPLE));
+    for i in 0..SAMPLES {
+        for (file, bytes) in [(&mut a, &mut from_a), (&mut b, &mut from_b)] {
+            bytes.clear();
+            file.seek(SeekFrom::Start(size / SAMPLES * i))?;
+            file.take(SAMPLE as u64).read_to_end(bytes)?;
+        }
+        if from_a != from_b {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Copie une rom dans le dossier (fichier temporaire puis renommage : jamais de rom à moitié écrite).
 pub fn import_rom(source: &Path, dir: &Path) -> Result<Imported, String> {
     let info = read_rom(source)?;
@@ -571,6 +608,25 @@ impl LibraryPrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rom_kept_twice_is_one_copy() {
+        let dir = std::env::temp_dir().join(format!("ndsgs_copies_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("tout")).unwrap();
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let rom = fake_rom("Jeu\nEditeur");
+        let mut modded = rom.clone();
+        *modded.last_mut().unwrap() ^= 1;
+        for (file, bytes) in [("jeu.nds", &rom), ("tout/jeu.nds", &rom), ("mods/jeu.nds", &modded), ("autre.nds", &rom)] {
+            std::fs::write(dir.join(file), bytes).unwrap();
+        }
+        let roms = scan_roms(&dir);
+        let of = |file: &str| roms.iter().find(|r| r.file == file).unwrap();
+        assert!(same_copy(of("jeu.nds"), of("tout/jeu.nds")));
+        assert!(!same_copy(of("jeu.nds"), of("mods/jeu.nds")), "contenu different");
+        assert!(!same_copy(of("jeu.nds"), of("autre.nds")), "autre nom");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Une petite rom : en-tête + bannière (titre anglais et français, icône).
     fn fake_rom(title_fr: &str) -> Vec<u8> {

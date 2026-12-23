@@ -331,15 +331,22 @@
    "status": "experimental"
   },
   "ASJE": {
-   "c": 14.59,
-   "code": 14.11,
-   "data": 97.66,
+   "c": 96.65,
+   "code": 100.0,
+   "data": 100.0,
    "play": "playable",
    "runtime": {
     "repo": "liolu/All-nds-decomp-games",
     "version": 1,
     "tag": "sims-2-the-usa/runtime-v1"
    },
+   "status": "ok"
+  },
+  "ASJJ": {
+   "c": 96.64,
+   "code": 100.0,
+   "data": 100.0,
+   "play": "playable",
    "status": "ok"
   },
   "ASJP": {
