@@ -343,9 +343,9 @@
    "status": "ok"
   },
   "ASJP": {
-   "c": 14.59,
-   "code": 14.11,
-   "data": 97.66,
+   "c": 96.68,
+   "code": 100.0,
+   "data": 100.0,
    "play": "playable",
    "runtime": {
     "repo": "liolu/sims-2-the-decomp",

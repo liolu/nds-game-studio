@@ -55,8 +55,9 @@ def game_state(project, version, game):
         m = json.loads(report.read_text(encoding="utf8", errors="replace")).get("measures", {})
         state["code"] = round(float(m.get("matched_code_percent", 0) or 0), 2)
         state["data"] = round(float(m.get("matched_data_percent", 0) or 0), 2)
-    total = sum(size for _, size, _ in game.functions.values()) or 1
-    by_addr = sorted(game.functions)
+    # overlays a la meme adresse : chacun compte pour lui, d'ou les fichiers mesures par leurs plages et non par adresse
+    total = sum(game.functions[a][1] for a in game.main_addrs) + sum(
+        size for funcs in game.ov_functions.values() for _, size, _ in funcs.values()) or 1
     in_c = 0
     for unit, ranges in game.units:
         path = project / unit
@@ -64,8 +65,8 @@ def game_state(project, version, game):
             continue
         if native_build.has_asm(path.read_text(errors="replace")):
             continue
-        in_c += sum(game.functions[f][1] for f in by_addr if any(s <= f < e for s, e in ranges))
-    state["c"] = round(100.0 * in_c / total, 2)
+        in_c += sum(e - s for s, e in ranges)
+    state["c"] = round(min(100.0, 100.0 * in_c / total), 2)
     return state
 
 
