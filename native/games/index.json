@@ -336,9 +336,8 @@
    "data": 100.0,
    "play": "playable",
    "runtime": {
-    "repo": "liolu/All-nds-decomp-games",
-    "version": 1,
-    "tag": "sims-2-the-usa/runtime-v1"
+    "repo": "liolu/sims-2-the-decomp",
+    "version": 2
    },
    "status": "ok"
   },
@@ -347,6 +346,10 @@
    "code": 100.0,
    "data": 100.0,
    "play": "playable",
+   "runtime": {
+    "repo": "liolu/sims-2-the-decomp",
+    "version": 2
+   },
    "status": "ok"
   },
   "ASJP": {
@@ -356,7 +359,7 @@
    "play": "playable",
    "runtime": {
     "repo": "liolu/sims-2-the-decomp",
-    "version": 1
+    "version": 2
    },
    "status": "ok"
   },

@@ -7,9 +7,9 @@ Chaque ajout ou changement s'écrit ici, dans la section « Pas encore publié �
 
 ### Ajouts
 
-- **Les Sims 2 (Europe, ASJP) : runtime version 2 préparé.** Il reprend les améliorations du runtime commun depuis
-  novembre, et ses adresses viennent de la décompilation, maintenant à 100 %. Essayé sans fenêtre jusqu'à Strangetown ;
-  le launcher prend encore la version 1 tant que la 2 n'est pas publiée. La part de code écrite en C, sur la page du
+- **Les Sims 2 (Europe, ASJP) : runtime version 2.** Il reprend les améliorations du runtime commun depuis
+  novembre, et ses adresses viennent de la décompilation, maintenant à 100 %. Essayé à l'écran par
+  un joueur. Le launcher propose la mise à jour sur la page du jeu. La part de code écrite en C, sur la page du
   jeu, ne compte plus plusieurs fois les overlays rangés à la même adresse.
 - **Les Sims 2 : la version japonaise (ASJJ) se joue en natif**, et la version américaine (ASJE) repart de la
   décompilation à 100 %. Les deux sont essayées sans fenêtre jusqu'à Strangetown. La page du jeu montre 100 % pour les

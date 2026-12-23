@@ -85,7 +85,7 @@ La colonne « Essai » vient d'un relevé sous Windows ; la colonne « macOS » 
 | simanimals | CM3P | 0 | ok | tourne, image 1140, rien a l'ecran | pas essaye |
 | simcity-creator | YC2P | 16 | ok | tourne, image 1140, rien a l'ecran | pas essaye |
 | simpsons-game | YSZE | 2 | ok | plante : saut vers une adresse DS sans fonction : 2002c28, rien a l'ecran | pas essaye |
-| sims-2-the | ASJP | 19 | ok | essaye jusqu'en jeu : Create-a-Sim, Strangetown, dialogues ; vieux SDK, exceptions C++, overlays multi, decompresseur ITCM fusionne (merge), tables Thumb d'armcc ; un ecran bleu vu une fois par le joueur, pas reproduit ; runtime v2 (decompilation a 100 %) essaye sans fenetre jusqu'a Strangetown | pas essaye |
+| sims-2-the | ASJP | 19 | ok | essaye jusqu'en jeu : Create-a-Sim, Strangetown, dialogues ; vieux SDK, exceptions C++, overlays multi, decompresseur ITCM fusionne (merge), tables Thumb d'armcc ; un ecran bleu vu une fois par le joueur, pas reproduit ; runtime v2 (decompilation a 100 %) essaye par le joueur le 2026-12-23 : marche | pas essaye |
 | sims-2-the-castaway | YS2E | 0 | ok | plante : saut vers une adresse DS sans fonction : 20da8bc, rien a l'ecran | pas essaye |
 | sims-2-the-pets | A4OP | 0 | ok | tourne, image 1140, affiche | pas essaye |
 | sims-2-the (versions/ASJE) | ASJE | 19 | ok | recette de la decompilation a 100 %, essaye sans fenetre jusqu'a Strangetown (dialogue de Jebediah) | pas essaye |
